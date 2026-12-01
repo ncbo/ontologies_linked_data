@@ -20,8 +20,8 @@ Gem::Specification.new do |gem|
 
   gem.add_dependency("activesupport")
   gem.add_dependency("bcrypt")
-  gem.add_dependency("benchmark") # no longer a default gem from Ruby 4.0
-  gem.add_dependency("csv") # not a default gem since Ruby 3.4; required by models/ontology_submission.rb and utils/ontology_csv_writer.rb
+  gem.add_dependency("benchmark")
+  gem.add_dependency("csv")
   gem.add_dependency("goo")
   gem.add_dependency("json")
   gem.add_dependency("libxml-ruby")
