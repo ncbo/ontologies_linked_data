@@ -1719,9 +1719,16 @@ eos
     submission_parse(acronym, "Delete index test", "./test/data/ontology_files/BRO_v3.5.owl", 2,
                      options.merge(delete: false))
 
+    # Ontology terms and properties only; provisional classes (term index) are counted on their own.
     count = lambda do |model, submission_id|
-      model.search("*:*", fq: "submissionAcronym:#{acronym} AND submissionId:#{submission_id}",
-                          rows: 0)["response"]["numFound"]
+      fq = "submissionAcronym:#{acronym} AND submissionId:#{submission_id}"
+      fq += " AND -provisional:true" if model == LinkedData::Models::Class
+      model.search("*:*", fq: fq, rows: 0)["response"]["numFound"]
+    end
+    provisional_ids = lambda do |pc|
+      LinkedData::Models::Class.search("*:*", fq: "provisional:true AND submissionAcronym:#{acronym}",
+                                       fl: "id,submissionId", rows: 10)["response"]["docs"]
+                               .select { |d| d["id"].start_with?(pc.id.to_s) }.map { |d| d["submissionId"] }
     end
     terms = count.call(LinkedData::Models::Class, 2)
     props = count.call(LinkedData::Models::OntologyProperty, 2)
@@ -1739,9 +1746,33 @@ eos
     assert_equal terms, count.call(LinkedData::Models::Class, 2), "deleting submission 1 removed submission 2's terms"
     assert_equal props, count.call(LinkedData::Models::OntologyProperty, 2), "deleting submission 1 removed submission 2's properties"
 
+    # A provisional class saved after a newer submission was uploaded is indexed
+    # under that submission's id, even though the submission was never indexed.
+    submission_parse(acronym, "Delete index test", "./test/data/ontology_files/BRO_v3.5.owl", 3,
+                     process_rdf: false, delete: false)
+    user = LinkedData::Models::User.find("delidxtest_user").first ||
+           LinkedData::Models::User.new(username: "delidxtest_user", email: "delidxtest@example.org",
+                                        password: "password").save
+    ont = LinkedData::Models::Ontology.find(acronym).first
+    pc = LinkedData::Models::ProvisionalClass.new(label: "Delete index test provisional", creator: user, ontology: ont)
+    pc.save
+    assert_equal [3], provisional_ids.call(pc)
+
+    # Deleting that unindexed submission keeps the provisional class searchable,
+    # now under submission 2, and leaves submission 2's own entries alone.
+    LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 3).first.delete
+    assert_equal [2], provisional_ids.call(pc), "deleting submission 3 dropped the provisional class from search"
+    assert_equal terms, count.call(LinkedData::Models::Class, 2)
+    assert_equal props, count.call(LinkedData::Models::OntologyProperty, 2)
+
     LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 2).first.delete
     assert_equal 0, count.call(LinkedData::Models::Class, 2)
     assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 2)
+    # No submission is left to index the provisional class under.
+    assert_empty provisional_ids.call(pc)
+  ensure
+    pc&.delete
+    user&.delete
   end
 
   def test_copy_file_repository_from_tempfile
