@@ -694,39 +694,15 @@ module LinkedData
       # submission, so for an archived or older submission this removes nothing
       # and the current one stays searchable. Ontology#unindex_all_data clears
       # every submission of an ontology.
-      #
-      # Provisional classes are indexed under the ontology's highest submission
-      # id of any status (ProvisionalClass#index_doc), which can be this
-      # submission even when it was never indexed. If any of their entries are
-      # removed here, they are indexed again under the submission that is now
-      # the highest.
       def unindex_submission_data(commit = true)
         self.bring(:submissionId) if self.bring?(:submissionId)
         self.bring(:ontology) if self.bring?(:ontology)
         self.ontology.bring(:acronym) if self.ontology.bring?(:acronym)
-        query = "submissionAcronym:\"#{self.ontology.acronym}\" AND submissionId:#{self.submissionId}"
-        provisional_removed = LinkedData::Models::Class.search(
-          "*:*", fq: "#{query} AND provisional:true", rows: 0
-        ).dig("response", "numFound").to_i.positive?
-
+        query = "submissionAcronym:#{self.ontology.acronym} AND submissionId:#{self.submissionId}"
         [LinkedData::Models::Class, LinkedData::Models::OntologyProperty].each do |model|
           model.unindexByQuery(query)
           model.indexCommit(nil) if commit
         end
-
-        reindex_provisional_classes if provisional_removed
-      end
-
-      # Indexing a provisional class always commits the term index, even when
-      # unindex_submission_data was called with commit = false.
-      private def reindex_provisional_classes
-        LinkedData::Models::ProvisionalClass.where(ontology: self.ontology)
-                                            .include(LinkedData::Models::ProvisionalClass.attributes).all
-                                            .each(&:index)
-      rescue StandardError => e
-        logger = LinkedData::Parser.logger || Logger.new($stderr)
-        logger.error("Error re-indexing provisional classes of #{self.ontology.acronym} after deleting " \
-                     "submission #{self.submissionId}: #{e.class}: #{e.message}\n#{e.backtrace.join("\n\t")}")
       end
 
       def roots(extra_include = [], page = nil, pagesize = nil, concept_schemes: [], concept_collections: [])
