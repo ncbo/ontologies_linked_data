@@ -57,6 +57,14 @@ module LinkedData
 
           LinkedData::Models::Class.ancestors_cache = compute_ancestors_map(logger)
 
+          # The ontology's current entries stay searchable while this submission is
+          # indexed; entries of other submissions are removed only once it is done.
+          # Re-indexing the same submission overwrites its entries in place.
+          @submission.bring(:submissionId) if @submission.bring?(:submissionId)
+          submission_query = @submission.ontology.search_query(submission_id: @submission.submissionId)
+          reindexing = LinkedData::Models::Class.search("*:*", fq: submission_query, rows: 0)
+                                                .dig("response", "numFound").to_i.positive?
+
           begin
             # Set once for the whole indexing run; restored in the ensure block below.
             # In the previous multi-threaded indexer this lived inside per-page worker
@@ -66,13 +74,6 @@ module LinkedData
             RequestStore.store[:requested_lang] = :ALL
 
             logger.info("Indexing ontology terms: #{@submission.ontology.acronym}...")
-            t0 = Time.now
-            if unindex_existing
-              @submission.ontology.unindex_by_acronym(false)
-              logger.info("Removed ontology terms index (#{Time.now - t0}s)"); logger.flush
-            else
-              logger.info("Skipping unindex_by_acronym (fresh target collection)"); logger.flush
-            end
 
             paging = LinkedData::Models::Class.in(@submission).include(:unmapped).aggregate(:count, :children).page(page, size)
             # a fix for SKOS ontologies, see https://github.com/ncbo/ontologies_api/issues/20
@@ -135,6 +136,15 @@ module LinkedData
 
             csv_writer.close if csv_writer
 
+            # Before provisional classes, which may be indexed under a newer submission's id.
+            if unindex_existing
+              t0 = Time.now
+              @submission.ontology.unindex_by_acronym(false, except_submission_id: @submission.submissionId)
+              logger.info("Removed other submissions' ontology terms (#{Time.now - t0}s)"); logger.flush
+            else
+              logger.info("Skipping unindex_by_acronym (fresh target collection)"); logger.flush
+            end
+
             begin
               # index provisional classes
               @submission.ontology.provisionalClasses.each { |pc| pc.index }
@@ -153,6 +163,14 @@ module LinkedData
             csv_writer.close if csv_writer
             logger.error("\n\n#{e.class}: #{e.message}\n")
             logger.error(e.backtrace)
+            # Leave the ontology's previous entries as they were, not mixed with part of this run.
+            unless reindexing
+              begin
+                LinkedData::Models::Class.unindexByQuery(submission_query)
+              rescue StandardError => rollback_error
+                logger.error("Could not remove this run's partial ontology terms: #{rollback_error.message}")
+              end
+            end
             raise e
           ensure
             LinkedData::Models::Class.ancestors_cache = nil

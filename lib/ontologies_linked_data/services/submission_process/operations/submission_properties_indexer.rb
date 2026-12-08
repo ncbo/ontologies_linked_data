@@ -30,22 +30,39 @@ module LinkedData
         time = Benchmark.realtime do
           @submission.bring(:ontology) if @submission.bring?(:ontology)
           @submission.ontology.bring(:acronym) if @submission.ontology.bring?(:acronym)
+          @submission.bring(:submissionId) if @submission.bring?(:submissionId)
           logger.info("Indexing ontology properties: #{@submission.ontology.acronym}...")
-          t0 = Time.now
-          @submission.ontology.unindex_properties(commit)
-          logger.info("Removed ontology properties index in #{Time.now - t0} seconds."); logger.flush
 
-          props = @submission.ontology.properties
-          count_props = props.length
-          total_pages = (count_props/size.to_f).ceil
-          logger.info("Indexing a total of #{total_pages} pages of #{size} properties each.")
+          # As in the term indexer: index first, then remove other submissions' entries.
+          submission_query = @submission.ontology.search_query(submission_id: @submission.submissionId)
+          reindexing = LinkedData::Models::OntologyProperty.search("*:*", fq: submission_query, rows: 0)
+                                                           .dig("response", "numFound").to_i.positive?
+          begin
+            props = @submission.ontology.properties(@submission)
+            count_props = props.length
+            total_pages = (count_props/size.to_f).ceil
+            logger.info("Indexing a total of #{total_pages} pages of #{size} properties each.")
 
-          props.each_slice(size) do |prop_batch|
-            t = Time.now
-            LinkedData::Models::OntologyProperty.indexBatch(prop_batch)
-            logger.info("Page #{page} of ontology properties indexed in #{Time.now - t} seconds."); logger.flush
-            page += 1
+            props.each_slice(size) do |prop_batch|
+              t = Time.now
+              LinkedData::Models::OntologyProperty.indexBatch(prop_batch)
+              logger.info("Page #{page} of ontology properties indexed in #{Time.now - t} seconds."); logger.flush
+              page += 1
+            end
+          rescue StandardError
+            unless reindexing
+              begin
+                LinkedData::Models::OntologyProperty.unindexByQuery(submission_query)
+              rescue StandardError => rollback_error
+                logger.error("Could not remove this run's partial ontology properties: #{rollback_error.message}")
+              end
+            end
+            raise
           end
+
+          t0 = Time.now
+          @submission.ontology.unindex_properties(false, except_submission_id: @submission.submissionId)
+          logger.info("Removed other submissions' ontology properties in #{Time.now - t0} seconds."); logger.flush
 
           if commit
             t0 = Time.now

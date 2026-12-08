@@ -697,8 +697,7 @@ module LinkedData
       def unindex_submission_data(commit = true)
         self.bring(:submissionId) if self.bring?(:submissionId)
         self.bring(:ontology) if self.bring?(:ontology)
-        self.ontology.bring(:acronym) if self.ontology.bring?(:acronym)
-        query = "submissionAcronym:#{self.ontology.acronym} AND submissionId:#{self.submissionId}"
+        query = self.ontology.search_query(submission_id: self.submissionId)
         [LinkedData::Models::Class, LinkedData::Models::OntologyProperty].each do |model|
           model.unindexByQuery(query)
           model.indexCommit(nil) if commit

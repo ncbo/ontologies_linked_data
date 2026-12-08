@@ -1744,6 +1744,51 @@ eos
     assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 2)
   end
 
+  # Indexing a new submission keeps the previous submission's terms until it
+  # finishes; if it fails, the previous terms are left as they were.
+  def test_index_terms_keeps_previous_terms_until_done
+    acronym = "IDXSWAPTEST"
+    options = { process_rdf: true, extract_metadata: false, index_search: true, index_properties: true }
+    submission_parse(acronym, "Index swap test", "./test/data/ontology_files/BRO_v3.4.owl", 1, options.dup)
+    submission_parse(acronym, "Index swap test", "./test/data/ontology_files/BRO_v3.5.owl", 2,
+                     options.merge(index_search: false, index_properties: false, delete: false))
+
+    count = lambda do |model, submission_id|
+      model.search("*:*", fq: "submissionAcronym:#{acronym} AND submissionId:#{submission_id}",
+                          rows: 0)["response"]["numFound"]
+    end
+    terms = count.call(LinkedData::Models::Class, 1)
+    assert_operator terms, :>, 0
+
+    logger = Logger.new(TestLogFile.new)
+    fail_once = lambda do |sub|
+      # Fails after every page has been sent to Solr.
+      LinkedData::Utils::OntologyCSVWriter.any_instance.stubs(:close).raises(StandardError, "boom").then.returns(nil)
+      sub.index_terms(logger, commit: true)
+    ensure
+      LinkedData::Utils::OntologyCSVWriter.any_instance.unstub(:close)
+    end
+
+    # A failed re-index of the indexed submission keeps its entries.
+    sub1 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 1).first
+    sub1.bring_remaining
+    fail_once.call(sub1)
+    assert_equal terms, count.call(LinkedData::Models::Class, 1), "a failed re-index removed submission 1's terms"
+
+    sub2 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 2).first
+    sub2.bring_remaining
+    fail_once.call(sub2)
+    assert_equal terms, count.call(LinkedData::Models::Class, 1), "a failed run removed submission 1's terms"
+    assert_equal 0, count.call(LinkedData::Models::Class, 2), "a failed run left submission 2's partial terms"
+
+    sub2.index_terms(logger, commit: true)
+    sub2.index_properties(logger, commit: true)
+    assert_equal 0, count.call(LinkedData::Models::Class, 1)
+    assert_operator count.call(LinkedData::Models::Class, 2), :>, 0
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 1)
+    assert_operator count.call(LinkedData::Models::OntologyProperty, 2), :>, 0
+  end
+
   def test_copy_file_repository_from_tempfile
     # Simulate a Rack Tempfile upload from tmpdir;
     # tmpfile get 0600 permission and we need 660 for the copy to repository
@@ -1821,17 +1866,21 @@ eos
     assert_nil RequestStore.store[:requested_lang]
   end
 
-  def test_index_terms_clears_existing_term_docs_by_acronym
+  def test_index_terms_removes_other_submissions_terms_after_indexing
     ontology = mock("ontology")
     ontology.stubs(:bring?).with(:acronym).returns(false)
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("NPDX")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.stubs(:search_query).returns("submissionAcronym:X AND submissionId:1")
+    LinkedData::Models::Class.stubs(:search).returns({ "response" => { "numFound" => 0 } })
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/npdx-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
@@ -1867,7 +1916,9 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("PAGING")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.stubs(:search_query).returns("submissionAcronym:X AND submissionId:1")
+    LinkedData::Models::Class.stubs(:search).returns({ "response" => { "numFound" => 0 } })
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
 
     language = mock("language")
     language.expects(:skos?).returns(false)
@@ -1875,6 +1926,8 @@ eos
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/paging-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(language)
@@ -1931,11 +1984,15 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("NOCSV")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.stubs(:search_query).returns("submissionAcronym:X AND submissionId:1")
+    LinkedData::Models::Class.stubs(:search).returns({ "response" => { "numFound" => 0 } })
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
     submission.stubs(:id).returns(RDF::URI.new("http://example.org/submissions/nocsv"))
@@ -1967,11 +2024,15 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("FRESH")
     ontology.stubs(:provisionalClasses).returns([])
+    ontology.stubs(:search_query).returns("submissionAcronym:X AND submissionId:1")
+    LinkedData::Models::Class.stubs(:search).returns({ "response" => { "numFound" => 0 } })
     ontology.expects(:unindex_by_acronym).never
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/fresh-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
