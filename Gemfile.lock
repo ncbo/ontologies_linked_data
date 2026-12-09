@@ -8,12 +8,13 @@ GIT
 
 GIT
   remote: https://github.com/ncbo/goo.git
-  revision: 779a7021057c6b541b58cc55b03d1521f187a133
+  revision: 5b49a42253f874f6f4aacbd8ee5d4ca25687bc8f
   branch: development
   specs:
     goo (0.0.2)
       activesupport
       addressable (~> 2.8)
+      benchmark
       pry
       rdf
       rdf-raptor

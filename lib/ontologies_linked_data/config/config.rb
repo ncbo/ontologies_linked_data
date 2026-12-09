@@ -23,6 +23,10 @@ module LinkedData
     @settings.goo_path_query                ||= '/sparql/'
     @settings.goo_path_data                 ||= '/data/'
     @settings.goo_path_update               ||= '/update/'
+    # Lines per bulk-load request when writing an ontology's triples to the store.
+    # nil uses goo's default (50k on Virtuoso, 500k on other stores); set a lower
+    # value for a store host with little memory.
+    @settings.goo_load_chunk_lines          ||= nil
     @settings.search_server_url             ||= 'http://localhost:8983/solr'
     @settings.property_search_server_url    ||= 'http://localhost:8983/solr'
     @settings.term_search_num_shards        ||= 1
@@ -144,6 +148,7 @@ module LinkedData
         conf.add_search_backend(:property, service: @settings.property_search_server_url)
         conf.add_redis_backend(host: @settings.goo_redis_host,
                                port: @settings.goo_redis_port)
+        conf.load_chunk_lines = @settings.goo_load_chunk_lines
       end
     rescue StandardError => e
       abort("EXITING: Cannot connect to triplestore and/or search server:\n  #{e}\n#{e.backtrace.join("\n")}")
