@@ -58,9 +58,8 @@ module LinkedData
 
           LinkedData::Models::Class.ancestors_cache = compute_ancestors_map(logger)
 
-          # The ontology's current entries stay searchable while this submission is
+          # The ontology's current entries stay searchable while a new submission is
           # indexed; entries of other submissions are removed once it is done.
-          # Re-indexing the same submission overwrites its entries in place.
           swap_done = false
           begin
             # Set once for the whole indexing run; restored in the ensure block below.
@@ -71,6 +70,10 @@ module LinkedData
             RequestStore.store[:requested_lang] = :ALL
 
             logger.info("Indexing ontology terms: #{@submission.ontology.acronym}...")
+
+            # Re-indexing a submission starts from none of its entries, so classes it no
+            # longer produces leave none behind. A new submission has none to remove.
+            LinkedData::Models::Class.unindexByQuery(@submission.ontology.search_query(submission_id: @submission.submissionId)) if unindex_existing
 
             paging = LinkedData::Models::Class.in(@submission).include(:unmapped).aggregate(:count, :children).page(page, size)
             # a fix for SKOS ontologies, see https://github.com/ncbo/ontologies_api/issues/20

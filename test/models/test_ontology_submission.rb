@@ -1747,6 +1747,7 @@ eos
   # Indexing a new submission keeps the previous submission's entries until it
   # finishes. A failed run still removes them, because the previous submission is
   # archived once the new one parses; search keeps what the failed run indexed.
+  # Re-indexing the same submission clears its own entries first.
   def test_index_terms_swaps_in_new_submission_entries
     acronym = "IDXSWAPTEST"
     options = { process_rdf: true, extract_metadata: false, index_search: true, index_properties: true }
@@ -1771,11 +1772,17 @@ eos
       LinkedData::Utils::OntologyCSVWriter.any_instance.unstub(:close)
     end
 
-    # A failed re-index of the indexed submission keeps its entries.
+    # Re-indexing a submission removes entries of classes it no longer produces, and a
+    # failed re-index keeps what it indexed: here every page was sent before the failure.
+    LinkedData::Models::Class.search_client.index_document(
+      [{ id: "http://example.org/stale_#{acronym}_1", resource_id: "http://example.org/stale",
+         resource_model: "class", submissionAcronym: acronym, submissionId: 1 }], commit: true
+    )
+    assert_equal terms + 1, count.call(LinkedData::Models::Class, 1)
     sub1 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 1).first
     sub1.bring_remaining
     fail_once.call(sub1)
-    assert_equal terms, count.call(LinkedData::Models::Class, 1), "a failed re-index removed submission 1's terms"
+    assert_equal terms, count.call(LinkedData::Models::Class, 1), "a re-index kept a stale entry or lost terms"
 
     # A failed run of a new submission keeps what it indexed and removes the rest.
     sub2 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 2).first
@@ -1888,6 +1895,8 @@ eos
     ontology.stubs(:acronym).returns("NPDX")
     ontology.stubs(:provisionalClasses).returns([])
     ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
@@ -1930,6 +1939,8 @@ eos
     ontology.stubs(:acronym).returns("PAGING")
     ontology.stubs(:provisionalClasses).returns([])
     ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     language = mock("language")
     language.expects(:skos?).returns(false)
@@ -1996,6 +2007,8 @@ eos
     ontology.stubs(:acronym).returns("NOCSV")
     ontology.stubs(:provisionalClasses).returns([])
     ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
@@ -2034,6 +2047,7 @@ eos
     ontology.stubs(:acronym).returns("FRESH")
     ontology.stubs(:provisionalClasses).returns([])
     ontology.expects(:unindex_by_acronym).never
+    LinkedData::Models::Class.expects(:unindexByQuery).never
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
@@ -2170,6 +2184,8 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns(acronym)
     ontology.stubs(:provisionalClasses).returns(provisional_classes)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     csv_path = "/tmp/#{acronym.downcase}-classes.csv"
     submission = mock("submission")

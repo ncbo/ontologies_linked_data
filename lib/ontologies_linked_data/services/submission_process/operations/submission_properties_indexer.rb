@@ -36,6 +36,8 @@ module LinkedData
           # As in the term indexer: index first, then remove other submissions' entries,
           # also when indexing fails (see OntologySubmissionIndexer#index for why).
           begin
+            # Re-indexing a submission starts from none of its entries.
+            LinkedData::Models::OntologyProperty.unindexByQuery(@submission.ontology.search_query(submission_id: @submission.submissionId))
             props = @submission.ontology.properties(@submission)
             count_props = props.length
             total_pages = (count_props/size.to_f).ceil
