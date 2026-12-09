@@ -33,10 +33,8 @@ module LinkedData
           @submission.bring(:submissionId) if @submission.bring?(:submissionId)
           logger.info("Indexing ontology properties: #{@submission.ontology.acronym}...")
 
-          # As in the term indexer: index first, then remove other submissions' entries.
-          submission_query = @submission.ontology.search_query(submission_id: @submission.submissionId)
-          reindexing = LinkedData::Models::OntologyProperty.search("*:*", fq: submission_query, rows: 0)
-                                                           .dig("response", "numFound").to_i.positive?
+          # As in the term indexer: index first, then remove other submissions' entries,
+          # also when indexing fails (see OntologySubmissionIndexer#index for why).
           begin
             props = @submission.ontology.properties(@submission)
             count_props = props.length
@@ -50,19 +48,15 @@ module LinkedData
               page += 1
             end
           rescue StandardError
-            unless reindexing
-              begin
-                LinkedData::Models::OntologyProperty.unindexByQuery(submission_query)
-              rescue StandardError => rollback_error
-                logger.error("Could not remove this run's partial ontology properties: #{rollback_error.message}")
-              end
+            begin
+              remove_other_submissions_properties(logger)
+            rescue StandardError => cleanup_error
+              logger.error("Could not remove other submissions' ontology properties: #{cleanup_error.class}: #{cleanup_error.message}")
             end
             raise
           end
 
-          t0 = Time.now
-          @submission.ontology.unindex_properties(false, except_submission_id: @submission.submissionId)
-          logger.info("Removed other submissions' ontology properties in #{Time.now - t0} seconds."); logger.flush
+          remove_other_submissions_properties(logger)
 
           if commit
             t0 = Time.now
@@ -80,6 +74,12 @@ module LinkedData
           end
           logger.info("Completed optimizing ontology properties index in #{time} seconds.")
         end
+      end
+
+      def remove_other_submissions_properties(logger)
+        t0 = Time.now
+        @submission.ontology.unindex_properties(false, except_submission_id: @submission.submissionId)
+        logger.info("Removed other submissions' ontology properties in #{Time.now - t0} seconds."); logger.flush
       end
     end
   end
