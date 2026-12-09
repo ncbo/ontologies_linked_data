@@ -22,8 +22,6 @@ class TestGooLoadChunkLines < LinkedData::TestCase
     LinkedData.connect_goo
     LinkedData.settings.goo_load_chunk_lines = nil
     LinkedData.connect_goo
-    backend = Goo.sparql_backend_name.to_s.downcase
-    expected = Goo::DEFAULT_LOAD_CHUNK_LINES.fetch(backend, Goo::FALLBACK_LOAD_CHUNK_LINES)
-    assert_equal expected, Goo.load_chunk_lines
+    assert_equal (Goo.backend_vo? ? 50_000 : 500_000), Goo.load_chunk_lines
   end
 end

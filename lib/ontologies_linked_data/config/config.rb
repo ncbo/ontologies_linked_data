@@ -24,8 +24,8 @@ module LinkedData
     @settings.goo_path_data                 ||= '/data/'
     @settings.goo_path_update               ||= '/update/'
     # Lines per bulk-load request when writing an ontology's triples to the store.
-    # nil uses goo's per-backend default (Goo::DEFAULT_LOAD_CHUNK_LINES); set a lower
-    # value for a store with little memory.
+    # nil uses goo's default (50k on Virtuoso, 500k on other stores); set a lower
+    # value for a store host with little memory.
     @settings.goo_load_chunk_lines          ||= nil
     @settings.search_server_url             ||= 'http://localhost:8983/solr'
     @settings.property_search_server_url    ||= 'http://localhost:8983/solr'
