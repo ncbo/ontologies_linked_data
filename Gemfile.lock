@@ -8,12 +8,13 @@ GIT
 
 GIT
   remote: https://github.com/ncbo/goo.git
-  revision: 21ed8a9073b081fe27a154c0a56e4f2d0257f9af
+  revision: d56b554256e7f093c13b0911113894f67ab96948
   branch: main
   specs:
     goo (0.0.2)
       activesupport
       addressable (~> 2.8)
+      benchmark
       pry
       rdf
       rdf-raptor
@@ -33,6 +34,7 @@ PATH
     ontologies_linked_data (0.0.1)
       activesupport
       bcrypt
+      benchmark
       csv
       down (~> 5.0)
       goo
@@ -69,6 +71,7 @@ GEM
     base64 (0.3.0)
     bcp47_spec (0.2.1)
     bcrypt (3.1.22)
+    benchmark (0.5.0)
     bigdecimal (3.3.1)
     builder (3.3.0)
     childprocess (5.1.0)
