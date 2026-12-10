@@ -365,9 +365,36 @@ module LinkedData
         self.bring(:reviews)
         self.reviews.each {|r| r.delete} unless self.reviews.nil?
 
-        # remove subscriptions
+        # remove subscriptions, unlinking them from their users first: goo only
+        # deletes triples whose subject is the deleted resource, so the
+        # user -> subscription triple would otherwise survive
         self.bring(:subscriptions)
-        self.subscriptions.each {|s| s.delete} unless self.subscriptions.nil?
+        unless self.subscriptions.nil?
+          self.subscriptions.each do |s|
+            s.bring(:user)
+            Array(s.user).each { |u| remove_from_list(u, :subscription, s.id) }
+            s.delete(override_security: true)
+          end
+        end
+
+        # remove references to ontology in users' custom ontology sets
+        LinkedData::Models::User.where(customOntology: self).all.each do |u|
+          remove_from_list(u, :customOntology, self.id)
+        end
+
+        # remove references to ontology in slices; a slice cannot be empty,
+        # so delete one whose only ontology this was
+        LinkedData::Models::Slice.where(ontologies: self).all.each do |sl|
+          sl.bring(:ontologies)
+          if sl.ontologies.all? { |o| o.id == self.id }
+            sl.delete(override_security: true)
+          else
+            remove_from_list(sl, :ontologies, self.id)
+          end
+        end
+
+        # remove provisional relations that target this ontology
+        LinkedData::Models::ProvisionalRelation.where(targetClassOntology: self).all.each { |r| r.delete(override_security: true) }
 
         # remove references to ontology in projects
         self.bring(:projects)
@@ -386,6 +413,8 @@ module LinkedData
         self.bring(:provisionalClasses)
         unless self.provisionalClasses.nil?
           self.provisionalClasses.each do |p|
+            p.bring(:relations)
+            Array(p.relations).each { |rel| rel.delete(override_security: true) if rel.exist? }
             p.delete
           end
         end
@@ -416,6 +445,23 @@ module LinkedData
 
         super(*args)
       end
+
+      ##
+      # Remove the resource with id +ref_id+ from the list attribute +attr+ of
+      # +record+ and save it. This is system cleanup on records the deleting
+      # user may not own, so it bypasses write-access checks. A record that no
+      # longer passes validation is skipped rather than aborting the delete.
+      def remove_from_list(record, attr, ref_id)
+        record.bring_remaining
+        current = record.send(attr) || []
+        record.send("#{attr}=", current.reject { |x| x.id == ref_id })
+        if record.valid?
+          record.save(override_security: true, callbacks: true)
+        else
+          (LinkedData::Parser.logger || Logger.new($stderr)).warn("Ontology delete: could not remove #{ref_id} from #{attr} of invalid record #{record.id}: #{record.errors}")
+        end
+      end
+      private :remove_from_list
 
       ##
       # Override save to allow creation of a PURL server entry
