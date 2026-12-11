@@ -884,6 +884,34 @@ SELECT DISTINCT * WHERE {
     refute read_only_classes.empty?
   end
 
+  # Submissions link to their metrics rather than embedding them, so include=metrics and
+  # include=all do not load the metric attributes and serialize metrics as its URI.
+  def test_submission_serializes_metrics_as_link
+    _, _, ont_models = create_ontologies_and_submissions(ont_count: 1, submission_count: 1)
+    sub = ont_models.first.latest_submission(status: :any)
+    sub.bring_remaining
+    metrics = LinkedData::Models::Metric.new
+    %i[classes individuals properties maxDepth maxChildCount averageChildCount classesWithOneChild
+       classesWithMoreThan25Children classesWithNoDefinition].each { |attr| metrics.send("#{attr}=", 1) }
+    metrics.id = RDF::URI.new("#{sub.id}/metrics")
+    metrics.save
+    sub.metrics = metrics
+    sub.save
+
+    model = LinkedData::Models::OntologySubmission
+    assert_equal %i[contact ontology], model.hypermedia_settings[:embed]
+    [[:metrics], [:all]].each do |include|
+      attrs = model.goo_attrs_to_load(include)
+      refute attrs.any? { |a| a.is_a?(Hash) && a.key?(:metrics) },
+             "include=#{include.first} should not load metric attributes: #{attrs.inspect}"
+
+      loaded = model.find(sub.id).include(attrs).first
+      options = include == [:all] ? { all: true } : { only: include }
+      json = MultiJson.load(LinkedData::Serializers.serialize(loaded, :json, options))
+      assert_equal metrics.id.to_s, json['metrics'], "include=#{include.first}"
+    end
+  end
+
   def test_download_ontology_file
     begin
       server_url, server_thread, _ = start_server
