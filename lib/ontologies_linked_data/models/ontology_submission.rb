@@ -186,7 +186,11 @@ module LinkedData
       system_controlled :submissionId, :uploadFilePath, :diffFilePath, :missingImports
 
       # Hypermedia settings
-      embed *(%i[contact ontology metrics])
+      # Metrics are not embedded: a submission links to them, and clients fetch them from
+      # /ontologies/:acronym/metrics or /ontologies_full. Embedding them would load and return
+      # metrics on every include=all submission request. AgroPortal embeds them (for its metrics
+      # history chart), so this line differs from its copy.
+      embed :contact, :ontology
 
       def self.embed_values_hash
         { submissionStatus: [:code], hasOntologyLanguage: [:acronym] }
@@ -201,13 +205,6 @@ module LinkedData
       links_load :submissionId, ontology: [:acronym]
       link_to LinkedData::Hypermedia::Link.new("metrics", ->(s) { "#{self.ontology_link(s)}/submissions/#{s.submissionId}/metrics" }, self.type_uri)
       LinkedData::Hypermedia::Link.new("download", ->(s) { "#{self.ontology_link(s)}/submissions/#{s.submissionId}/download" }, self.type_uri)
-
-
-      # Hypermedia settings
-      embed :contact, :ontology
-      embed_values :submissionStatus => [:code], :hasOntologyLanguage => [:acronym]
-      serialize_default :contact, :ontology, :hasOntologyLanguage, :released, :creationDate, :homepage,
-                        :publication, :documentation, :version, :description, :status, :submissionId
 
       # HTTP Cache settings
       cache_timeout 3600
