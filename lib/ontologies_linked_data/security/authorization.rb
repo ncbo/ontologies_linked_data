@@ -113,7 +113,13 @@ module LinkedData
         Rack::Utils.set_cookie_header!(headers, COOKIE_APIKEY_PARAM, {
           value: apikey,
           path: '/',
-          expires: Time.now + 90 * 24 * 60 * 60
+          expires: Time.now + 90 * 24 * 60 * 60,
+          # Keep the browser from attaching the key to requests that other
+          # sites start (CSRF), from exposing it to page scripts, and from
+          # sending it over plain HTTP once it was set over HTTPS.
+          same_site: :lax,
+          http_only: true,
+          secure: Rack::Request.new(env).ssl?
         })
       end
 

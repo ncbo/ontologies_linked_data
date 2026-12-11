@@ -235,4 +235,35 @@ class TestRackAuthorization < Minitest::Test
     }
     assert_equal 401, last_response.status
   end
+
+  def test_apikey_cookie_attributes
+    html = { "HTTP_ACCEPT" => "text/html" }
+
+    get "/ontologies?apikey=#{@apikey}", {}, html
+    assert_equal 200, last_response.status
+    cookie = apikey_cookie
+    refute_nil cookie, "HTML response should set the #{LinkedData::Security::Authorization::COOKIE_APIKEY_PARAM} cookie"
+    assert_includes cookie, "samesite=lax"
+    assert_includes cookie, "httponly"
+    refute_includes cookie, "secure", "a cookie set over plain HTTP must not be marked Secure"
+
+    # Behind the TLS-terminating proxy, which forwards the original scheme
+    get "/ontologies?apikey=#{@apikey}", {}, html.merge("HTTP_X_FORWARDED_PROTO" => "https")
+    assert_includes apikey_cookie, "secure"
+
+    get "https://example.org/ontologies?apikey=#{@apikey}", {}, html
+    assert_includes apikey_cookie, "secure"
+
+    # Non-HTML responses don't set the cookie at all
+    get "/ontologies?apikey=#{@apikey}", {}, { "HTTP_ACCEPT" => "application/json" }
+    assert_nil apikey_cookie
+  end
+
+  private
+
+  def apikey_cookie
+    name = LinkedData::Security::Authorization::COOKIE_APIKEY_PARAM
+    Array(last_response.headers["set-cookie"]).flat_map { |h| h.split("\n") }
+                                              .find { |c| c.start_with?("#{name}=") }
+  end
 end
