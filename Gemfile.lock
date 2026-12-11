@@ -1,6 +1,6 @@
 GIT
   remote: https://github.com/alexskr/ontoportal_testkit.git
-  revision: 1f5bf12503350a7ba0b50e368908ae95bd00fff2
+  revision: 0200d592a6f1c455344983f512b391213b9e5e27
   branch: main
   specs:
     ontoportal_testkit (0.1.0)
@@ -8,12 +8,13 @@ GIT
 
 GIT
   remote: https://github.com/ncbo/goo.git
-  revision: a71a175bf1c0833a28a48d1aa5f37a280f63e00e
+  revision: 5b49a42253f874f6f4aacbd8ee5d4ca25687bc8f
   branch: development
   specs:
     goo (0.0.2)
       activesupport
       addressable (~> 2.8)
+      benchmark
       pry
       rdf
       rdf-raptor
@@ -33,6 +34,8 @@ PATH
     ontologies_linked_data (0.0.1)
       activesupport
       bcrypt
+      benchmark
+      csv
       down (~> 5.0)
       goo
       json
@@ -68,6 +71,7 @@ GEM
     base64 (0.3.0)
     bcp47_spec (0.2.1)
     bcrypt (3.1.22)
+    benchmark (0.5.0)
     bigdecimal (3.3.1)
     builder (3.3.0)
     childprocess (5.1.0)
@@ -78,6 +82,7 @@ GEM
     crack (1.0.1)
       bigdecimal
       rexml
+    csv (3.3.7)
     date (3.5.1)
     domain_name (0.7.20261031)
     down (5.6.0)

@@ -511,6 +511,155 @@ SELECT DISTINCT * WHERE {
     assert(sub35.diffFilePath != nil, 'Failed to create submission diff file.')
   end
 
+  # Bubastis cannot read zip or gzip files, so compressed uploads are resolved
+  # to a plain file for the diff. Each pair is BRO 3.4 then BRO 3.5, which adds
+  # exactly one class, Activity.owl#Catalog. Submissions are not parsed, so they
+  # have no unzipped/ folder unless a test makes one.
+  def test_submission_diff_zip_and_gz
+    assert_catalog_diff(*create_diff_pair('DIFFZIPGZ', :zip, :gz))
+  end
+
+  # The archiver zips an archived upload and deletes unzipped/. Without a
+  # masterFileName, the single entry in the archive is the master file.
+  def test_submission_diff_archived_zip_without_master_file
+    older, newer = create_diff_pair('DIFFARCH', :plain, :gz)
+    plain_upload = older.uploadFilePath
+    older.uploadFilePath = LinkedData::Utils::FileHelpers.zip_file(plain_upload)
+    FileUtils.rm(plain_upload)
+    older.save
+    # Saving fills masterFileName in for a single-entry archive, but older data
+    # can lack it. Clear it so the single-entry fallback is what gets tested.
+    older.masterFileName = nil
+    assert older.zipped?
+
+    assert_catalog_diff(older, newer)
+    assert File.file?(older.uploadFilePath)
+    assert_nil older.masterFileName, 'The diff should not change the archived submission'
+  end
+
+  # With several entries and no masterFileName there is no way to pick the file.
+  def test_submission_diff_multi_file_zip_without_master_file
+    older, newer = create_diff_pair('DIFFMULTI', :plain, :plain)
+    multi = File.join(older.data_folder, 'multi.zip')
+    Zip::File.open(multi, create: true) do |zip|
+      zip.add('BRO_v3.4.owl', older.uploadFilePath)
+      zip.add('BRO_v3.5.owl', newer.uploadFilePath)
+    end
+    older.uploadFilePath = multi
+    older.masterFileName = nil
+
+    Dir.mktmpdir do |dir|
+      assert_raises(LinkedData::Diff::InputFileNotFoundError) { older.diff_file_path(dir) }
+    end
+    assert_raises(ArgumentError) { older.diff_file_path }
+  end
+
+  # After processing, unzipped/ already holds the master file, so the diff uses
+  # it and extracts nothing.
+  def test_submission_diff_uses_existing_unzipped_copy
+    older, newer = create_diff_pair('DIFFUNZIP', :zip, :gz)
+    logger = Logger.new(TestLogFile.new)
+    older.unzip_submission(logger)
+    newer.unzip_submission(logger)
+    assert_equal older.master_file_path, older.diff_file_path
+    assert_equal newer.master_file_path, newer.diff_file_path
+
+    LinkedData::Utils::FileHelpers.expects(:unzip).never
+    assert_catalog_diff(older, newer, older_unzipped: true)
+  end
+
+  # Bubastis exits 0 when it cannot load an input, so the only failure signal is
+  # a missing report. Neither the report nor a partial file left by an earlier
+  # run may hide the failure, and a failed run must keep the earlier report,
+  # which the submission's diffFilePath still points to.
+  def test_bubastis_diff_failure_keeps_previous_report
+    LinkedData::Diff.logger = Logger.new(TestLogFile.new)
+    Dir.mktmpdir do |dir|
+      plain = File.join(dir, 'BRO_v3.2.owl')
+      FileUtils.cp('./test/data/ontology_files/BRO_v3.2.owl', plain)
+      gzipped = File.expand_path('./test/data/ontology_files/BRO_v3.2.owl.gz')
+      previous = File.join(dir, 'bubastis_diff.xml')
+      File.write(previous, '<diffReport>previous</diffReport>')
+      partial = File.join(dir, 'bubastis_diff.partial.xml')
+      File.write(partial, '<diffReport>partial</diffReport>')
+
+      error = assert_raises(LinkedData::Diff::BubastisDiffException) do
+        LinkedData::Diff::BubastisDiffCommand.new(gzipped, plain, dir).diff
+      end
+      assert_equal "Bubastis wrote no report: it could not load #{gzipped}", error.message
+      error = assert_raises(LinkedData::Diff::BubastisDiffException) do
+        LinkedData::Diff::BubastisDiffCommand.new(plain, gzipped, dir).diff
+      end
+      assert_equal "Bubastis wrote no report: it could not load #{gzipped}", error.message
+      assert_equal '<diffReport>previous</diffReport>', File.read(previous),
+                   'A failed run should keep the previous report'
+
+      # With two arguments, the report goes next to the new file.
+      report = LinkedData::Diff::BubastisDiffCommand.new(plain, plain).diff
+      assert_equal previous, report
+      assert_includes File.read(report), '<numberNewClasses>'
+      refute File.exist?(partial), 'The partial report should have been moved into place'
+    end
+  end
+
+  # A diff that fails during processing marks the submission ERROR_DIFF and
+  # leaves diffFilePath unset.
+  def test_process_diff_failure_sets_error_status
+    _older, newer = create_diff_pair('DIFFFAIL', :plain, :plain)
+    LinkedData::Diff::BubastisDiffCommand.any_instance.stubs(:diff)
+                                         .raises(LinkedData::Diff::BubastisDiffException, 'no report')
+
+    newer.generate_diff(Logger.new(TestLogFile.new))
+
+    newer = LinkedData::Models::OntologySubmission.find(newer.id).include(:diffFilePath, submissionStatus: [:code]).first
+    codes = newer.submissionStatus.map { |status| status.get_code_from_id }
+    assert_includes codes, 'ERROR_DIFF'
+    refute_includes codes, 'DIFF'
+    assert_nil newer.diffFilePath
+  end
+
+  # When java itself fails, e.g. out of memory, a partial report it wrote must
+  # not replace the previous report.
+  def test_bubastis_diff_java_failure_discards_partial_report
+    LinkedData::Diff.logger = Logger.new(TestLogFile.new)
+    Dir.mktmpdir do |dir|
+      plain = File.join(dir, 'BRO_v3.2.owl')
+      FileUtils.cp('./test/data/ontology_files/BRO_v3.2.owl', plain)
+      previous = File.join(dir, 'bubastis_diff.xml')
+      File.write(previous, '<diffReport>previous</diffReport>')
+      partial = File.join(dir, 'bubastis_diff.partial.xml')
+      Open3.stubs(:capture3).with { File.write(partial, '<diffRep') }
+           .returns(['', 'java.lang.OutOfMemoryError', stub(success?: false, exitstatus: 1)])
+
+      error = assert_raises(LinkedData::Diff::BubastisDiffException) do
+        LinkedData::Diff::BubastisDiffCommand.new(plain, plain, dir).diff
+      end
+      assert_equal 'Bubastis java command exited with 1: java.lang.OutOfMemoryError', error.message
+      assert_equal '<diffReport>previous</diffReport>', File.read(previous)
+      refute File.exist?(partial), 'The partial report should have been removed'
+    end
+  end
+
+  # Bubastis 1.4 (OWLAPI 4.5) aborts the diff when an import cannot be loaded,
+  # e.g. HTTP 429 from www.w3.org. The command must tell OWLAPI to skip it.
+  def test_bubastis_diff_skips_missing_imports
+    LinkedData::Diff.logger = Logger.new(TestLogFile.new)
+    Dir.mktmpdir do |dir|
+      plain = File.join(dir, 'BRO_v3.2.owl')
+      FileUtils.cp('./test/data/ontology_files/BRO_v3.2.owl', plain)
+      command = nil
+      Open3.stubs(:capture3).with { |cmd| command = cmd }.returns(['', '', stub(success?: true, exitstatus: 0)])
+
+      assert_raises(LinkedData::Diff::BubastisDiffException) do
+        LinkedData::Diff::BubastisDiffCommand.new(plain, plain, dir).diff
+      end
+      assert_includes command,
+                      '-Dorg.semanticweb.owlapi.model.parameters.ConfigurationOptions.MISSING_IMPORT_HANDLING_STRATEGY=SILENT'
+      assert_operator command.index('MISSING_IMPORT_HANDLING_STRATEGY'), :<, command.index(' -jar '),
+                      'System properties must come before -jar'
+    end
+  end
+
   def test_index_properties
     submission_parse("BRO", "BRO Ontology",
                      "./test/data/ontology_files/BRO_v3.5.owl", 1,
@@ -1619,6 +1768,107 @@ eos
     assert !Dir.exist?(data_folder)
   end
 
+  # Deleting an archived submission must leave the latest submission's search
+  # entries in place; deleting a submission removes only its own entries.
+  def test_submission_delete_keeps_other_submissions_index
+    acronym = "DELIDXTEST"
+    options = { process_rdf: true, extract_metadata: false, index_search: true, index_properties: true }
+    submission_parse(acronym, "Delete index test", "./test/data/ontology_files/BRO_v3.4.owl", 1, options.dup)
+    submission_parse(acronym, "Delete index test", "./test/data/ontology_files/BRO_v3.5.owl", 2,
+                     options.merge(delete: false))
+
+    count = lambda do |model, submission_id|
+      model.search("*:*", fq: "submissionAcronym:#{acronym} AND submissionId:#{submission_id}",
+                          rows: 0)["response"]["numFound"]
+    end
+    terms = count.call(LinkedData::Models::Class, 2)
+    props = count.call(LinkedData::Models::OntologyProperty, 2)
+    assert_operator terms, :>, 0
+    assert_operator props, :>, 0
+    # Indexing submission 2 replaced submission 1's entries.
+    assert_equal 0, count.call(LinkedData::Models::Class, 1)
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 1)
+
+    old_sub = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 1).first
+    old_sub.process_submission(Logger.new(old_sub.parsing_log_path), { archive: true })
+    assert old_sub.archived?
+
+    old_sub.delete
+    assert_equal terms, count.call(LinkedData::Models::Class, 2), "deleting submission 1 removed submission 2's terms"
+    assert_equal props, count.call(LinkedData::Models::OntologyProperty, 2), "deleting submission 1 removed submission 2's properties"
+
+    LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 2).first.delete
+    assert_equal 0, count.call(LinkedData::Models::Class, 2)
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 2)
+  end
+
+  # Indexing a new submission keeps the previous submission's entries until it
+  # finishes. A failed run still removes them, because the previous submission is
+  # archived once the new one parses; search keeps what the failed run indexed.
+  # Re-indexing the same submission clears its own entries first.
+  def test_index_terms_swaps_in_new_submission_entries
+    acronym = "IDXSWAPTEST"
+    options = { process_rdf: true, extract_metadata: false, index_search: true, index_properties: true }
+    submission_parse(acronym, "Index swap test", "./test/data/ontology_files/BRO_v3.4.owl", 1, options.dup)
+    submission_parse(acronym, "Index swap test", "./test/data/ontology_files/BRO_v3.5.owl", 2,
+                     options.merge(index_search: false, index_properties: false, delete: false))
+
+    count = lambda do |model, submission_id|
+      model.search("*:*", fq: "submissionAcronym:#{acronym} AND submissionId:#{submission_id}",
+                          rows: 0)["response"]["numFound"]
+    end
+    terms = count.call(LinkedData::Models::Class, 1)
+    assert_operator terms, :>, 0
+    assert_operator count.call(LinkedData::Models::OntologyProperty, 1), :>, 0
+
+    logger = Logger.new(TestLogFile.new)
+    fail_once = lambda do |sub|
+      # Fails after every page has been sent to Solr.
+      LinkedData::Utils::OntologyCSVWriter.any_instance.stubs(:close).raises(StandardError, "boom").then.returns(nil)
+      sub.index_terms(logger, commit: true)
+    ensure
+      LinkedData::Utils::OntologyCSVWriter.any_instance.unstub(:close)
+    end
+
+    # Re-indexing a submission removes entries of classes it no longer produces, and a
+    # failed re-index keeps what it indexed: here every page was sent before the failure.
+    LinkedData::Models::Class.search_client.index_document(
+      [{ id: "http://example.org/stale_#{acronym}_1", resource_id: "http://example.org/stale",
+         resource_model: "class", submissionAcronym: acronym, submissionId: 1 }], commit: true
+    )
+    assert_equal terms + 1, count.call(LinkedData::Models::Class, 1)
+    sub1 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 1).first
+    sub1.bring_remaining
+    fail_once.call(sub1)
+    assert_equal terms, count.call(LinkedData::Models::Class, 1), "a re-index kept a stale entry or lost terms"
+
+    # A failed run of a new submission keeps what it indexed and removes the rest.
+    sub2 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 2).first
+    sub2.bring_remaining
+    fail_once.call(sub2)
+    assert_equal 0, count.call(LinkedData::Models::Class, 1), "a failed run left submission 1's terms"
+    new_terms = count.call(LinkedData::Models::Class, 2)
+    assert_operator new_terms, :>, 0, "a failed run removed the terms it indexed"
+
+    # The same for properties, failing before any batch is sent.
+    begin
+      LinkedData::Models::OntologyProperty.stubs(:indexBatch).raises(StandardError, "boom")
+      sub2.index_properties(logger, commit: true)
+    ensure
+      LinkedData::Models::OntologyProperty.unstub(:indexBatch)
+    end
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 1), "a failed run left submission 1's properties"
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 2)
+
+    # A successful run overwrites the failed run's entries in place.
+    sub2.index_terms(logger, commit: true)
+    sub2.index_properties(logger, commit: true)
+    assert_equal 0, count.call(LinkedData::Models::Class, 1)
+    assert_equal new_terms, count.call(LinkedData::Models::Class, 2)
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 1)
+    assert_operator count.call(LinkedData::Models::OntologyProperty, 2), :>, 0
+  end
+
   def test_copy_file_repository_from_tempfile
     # Simulate a Rack Tempfile upload from tmpdir;
     # tmpfile get 0600 permission and we need 660 for the copy to repository
@@ -1696,17 +1946,21 @@ eos
     assert_nil RequestStore.store[:requested_lang]
   end
 
-  def test_index_terms_clears_existing_term_docs_by_acronym
+  def test_index_terms_removes_other_submissions_terms_after_indexing
     ontology = mock("ontology")
     ontology.stubs(:bring?).with(:acronym).returns(false)
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("NPDX")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/npdx-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
@@ -1742,7 +1996,9 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("PAGING")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     language = mock("language")
     language.expects(:skos?).returns(false)
@@ -1750,6 +2006,8 @@ eos
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/paging-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(language)
@@ -1806,11 +2064,15 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("NOCSV")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
     submission.stubs(:id).returns(RDF::URI.new("http://example.org/submissions/nocsv"))
@@ -1843,10 +2105,13 @@ eos
     ontology.stubs(:acronym).returns("FRESH")
     ontology.stubs(:provisionalClasses).returns([])
     ontology.expects(:unindex_by_acronym).never
+    LinkedData::Models::Class.expects(:unindexByQuery).never
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/fresh-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
@@ -1873,6 +2138,43 @@ eos
     indexer.stubs(:compute_ancestors_map).returns({})
 
     indexer.send(:index, Logger.new(TestLogFile.new), commit: false, optimize: false, unindex_existing: false)
+  ensure
+    LinkedData::Models::Class.ancestors_cache = nil
+  end
+
+  def test_index_terms_failure_still_removes_other_submissions_terms
+    provisional_class = mock("provisional-class")
+    provisional_class.expects(:index).once
+    ontology, csv_writer, paging, indexer = mock_failing_term_indexer("FAILPAGE", [provisional_class])
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1).once
+    # Closing the CSV file after the failure fails too; the swap must still run.
+    csv_writer.expects(:close).once.raises(Errno::ENOSPC)
+    paging.expects(:all).raises(StandardError, "page fetch failed")
+
+    error = assert_raises(StandardError) do
+      indexer.send(:index, Logger.new(TestLogFile.new), commit: false, optimize: false)
+    end
+    assert_equal "page fetch failed", error.message
+  ensure
+    LinkedData::Models::Class.ancestors_cache = nil
+  end
+
+  def test_index_terms_retries_failed_removal_of_other_submissions_terms
+    provisional_class = mock("provisional-class")
+    provisional_class.expects(:index).once
+    ontology, csv_writer, paging, indexer = mock_failing_term_indexer("FAILSWAP", [provisional_class])
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1).twice
+            .raises(StandardError, "commit timed out").then.returns(nil)
+    csv_writer.expects(:close).twice
+    empty_page = []
+    empty_page.define_singleton_method(:total_pages) { 0 }
+    empty_page.define_singleton_method(:next?) { false }
+    paging.expects(:all).returns(empty_page)
+
+    error = assert_raises(StandardError) do
+      indexer.send(:index, Logger.new(TestLogFile.new), commit: false, optimize: false)
+    end
+    assert_equal "commit timed out", error.message
   ensure
     LinkedData::Models::Class.ancestors_cache = nil
   end
@@ -1939,4 +2241,75 @@ eos
     assert_nil RequestStore.store[:requested_lang]
   end
 
+  private
+
+  # A term indexer for submission 1 of a mocked SKOS ontology. The caller sets the
+  # expectations on unindex_by_acronym, csv_writer.close and paging.all.
+  def mock_failing_term_indexer(acronym, provisional_classes)
+    ontology = mock("ontology")
+    ontology.stubs(:bring?).with(:acronym).returns(false)
+    ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
+    ontology.stubs(:acronym).returns(acronym)
+    ontology.stubs(:provisionalClasses).returns(provisional_classes)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
+
+    csv_path = "/tmp/#{acronym.downcase}-classes.csv"
+    submission = mock("submission")
+    submission.stubs(:bring?).with(:ontology).returns(false)
+    submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
+    submission.stubs(:csv_path).returns(csv_path)
+    submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
+    submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
+    submission.stubs(:id).returns(RDF::URI.new("http://example.org/submissions/#{acronym.downcase}"))
+
+    csv_writer = mock("csv-writer")
+    csv_writer.expects(:open).with(ontology, csv_path)
+    LinkedData::Utils::OntologyCSVWriter.expects(:new).returns(csv_writer)
+
+    paging = mock("class-paging")
+    paging.expects(:include).with(:unmapped).returns(paging)
+    paging.expects(:aggregate).with(:count, :children).returns(paging)
+    paging.expects(:page).with(0, 2500).returns(paging)
+    paging.expects(:page).with(1, 2500).returns(paging)
+    LinkedData::Models::Class.expects(:in).with(submission).returns(paging)
+
+    indexer = LinkedData::Services::OntologySubmissionIndexer.new(submission)
+    indexer.stubs(:compute_ancestors_map).returns({})
+    [ontology, csv_writer, paging, indexer]
+  end
+
+  # Creates BRO 3.4 (older) and BRO 3.5 (newer) submissions of one ontology,
+  # each uploaded as a plain, zipped (:zip) or gzipped (:gz) file.
+  def create_diff_pair(acronym, older_format, newer_format)
+    Dir.mktmpdir do |dir|
+      [['BRO_v3.4.owl', older_format], ['BRO_v3.5.owl', newer_format]].each_with_index do |(name, format), i|
+        file = File.join(dir, name)
+        FileUtils.cp("./test/data/ontology_files/#{name}", file)
+        file = LinkedData::Utils::FileHelpers.zip_file(file) if format == :zip
+        file = LinkedData::Utils::FileHelpers.gzip_file(file) if format == :gz
+        submission_parse(acronym, "#{acronym} diff", file, i + 1, process_rdf: false, delete: i.zero?)
+      end
+    end
+    subs = LinkedData::Models::Ontology.find(acronym).first.bring(submissions: [:submissionId]).submissions
+    subs.sort_by(&:submissionId).each(&:bring_remaining)
+  end
+
+  def assert_catalog_diff(older, newer, older_unzipped: false)
+    scratch = -> { Dir.glob(File.join(Dir.tmpdir, 'diff-inputs-*')) }
+    scratch_before = scratch.call
+    newer.diff(Logger.new(TestLogFile.new), older)
+
+    assert_equal File.join(File.expand_path(newer.data_folder), 'bubastis_diff.xml'), newer.diffFilePath
+    report = File.read(newer.diffFilePath)
+    assert_match %r{<numberNewClasses>\s*1\s*</numberNewClasses>}, report
+    assert_includes report, 'http://bioontology.org/ontologies/Activity.owl#Catalog'
+    assert_empty scratch.call - scratch_before, 'Extracted diff inputs were not removed'
+    assert_empty Dir.glob(File.join(newer.data_folder, 'diff-inputs-*')), 'Diff inputs should not go to the data folder'
+    unless older_unzipped
+      refute Dir.exist?(older.zip_folder), 'The diff should not unpack into the older submission folder'
+    end
+  end
 end

@@ -20,6 +20,8 @@ Gem::Specification.new do |gem|
 
   gem.add_dependency("activesupport")
   gem.add_dependency("bcrypt")
+  gem.add_dependency("benchmark")
+  gem.add_dependency("csv")
   gem.add_dependency("goo")
   gem.add_dependency("json")
   gem.add_dependency("libxml-ruby")

@@ -664,8 +664,8 @@ module LinkedData
         return ready?(status: [:archived])
       end
 
-      # Override delete to add removal from the search index
-      #TODO: revise this with a better process
+      # Override delete to also remove this submission's search index entries
+      # (see unindex_submission_data), metrics and data folder.
       def delete(*args)
         options = {}
         args.each {|e| options.merge!(e) if e.is_a?(Hash)}
@@ -673,7 +673,7 @@ module LinkedData
         index_commit = options[:index_commit] == false ? false : true
 
         super(*args)
-        self.ontology.unindex_all_data(index_commit)
+        unindex_submission_data(index_commit)
 
         self.bring(:metrics) if self.bring?(:metrics)
         self.metrics.delete if self.metrics
@@ -694,6 +694,21 @@ module LinkedData
 
         # delete the folder and files
         FileUtils.remove_dir(self.data_folder) if Dir.exist?(self.data_folder)
+      end
+
+      # Remove this submission's terms and properties from the search indexes,
+      # matching on submissionId. Solr normally holds only the latest indexed
+      # submission, so for an archived or older submission this removes nothing
+      # and the current one stays searchable. Ontology#unindex_all_data clears
+      # every submission of an ontology.
+      def unindex_submission_data(commit = true)
+        self.bring(:submissionId) if self.bring?(:submissionId)
+        self.bring(:ontology) if self.bring?(:ontology)
+        query = self.ontology.search_query(submission_id: self.submissionId)
+        [LinkedData::Models::Class, LinkedData::Models::OntologyProperty].each do |model|
+          model.unindexByQuery(query)
+          model.indexCommit(nil) if commit
+        end
       end
 
       def roots(extra_include = [], page = nil, pagesize = nil, concept_schemes: [], concept_collections: [])
@@ -897,6 +912,40 @@ module LinkedData
           parsable = false
         end
         parsable
+      end
+
+      # The ontology file to hand to the diff tool. Bubastis cannot read zip or
+      # gzip archives: it exits 0 without writing a report. So a compressed
+      # upload resolves to its master file. That is the copy in unzipped/ when
+      # processing left one there. Otherwise the archive is extracted into
+      # extract_dir, which the caller owns and removes. Archiving deletes
+      # unzipped/, and re-extracting there would leave a full uncompressed copy
+      # in the archived submission's folder.
+      def diff_file_path(extract_dir = nil)
+        self.bring(:uploadFilePath) if self.bring?(:uploadFilePath)
+        self.bring(:masterFileName) if self.bring?(:masterFileName)
+        return File.expand_path(self.uploadFilePath.to_s) unless zipped?
+
+        unless self.masterFileName.nil?
+          unzipped = master_file_path
+          return unzipped if File.file?(unzipped)
+        end
+
+        raise ArgumentError, "#{self.uploadFilePath} is compressed; an extract_dir is required" if extract_dir.nil?
+
+        FileUtils.mkdir_p(extract_dir)
+        extracted = LinkedData::Utils::FileHelpers.unzip(self.uploadFilePath, extract_dir)
+        master = if self.masterFileName.nil?
+                   extracted.first if extracted.length == 1
+                 else
+                   File.join(extract_dir, archive_entry_name(self.masterFileName, extract_dir))
+                 end
+        if master.nil? || !File.file?(master)
+          raise LinkedData::Diff::InputFileNotFoundError,
+                "No master file for the diff in #{self.uploadFilePath} (masterFileName: #{self.masterFileName.inspect}, " \
+                "#{extracted.length} file(s) extracted)"
+        end
+        File.expand_path(master)
       end
 
       private

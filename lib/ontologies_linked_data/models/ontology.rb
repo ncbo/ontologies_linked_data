@@ -454,19 +454,26 @@ module LinkedData
         doc
       end
 
-      def unindex_properties(commit=true)
-        self.bring(:acronym) if self.bring?(:acronym)
-        query = "submissionAcronym:#{acronym}"
-        OntologyProperty.unindexByQuery(query)
+      # With except_submission_id, every submission's entries but that one's are removed.
+      def unindex_properties(commit=true, except_submission_id: nil)
+        OntologyProperty.unindexByQuery(search_query(except_submission_id: except_submission_id))
         OntologyProperty.indexCommit(nil) if commit
       end
 
-      def unindex_by_acronym(commit=true)
-        self.bring(:acronym) if self.bring?(:acronym)
-        query = "submissionAcronym:#{acronym}"
-        Class.unindexByQuery(query)
+      # With except_submission_id, every submission's entries but that one's are removed.
+      def unindex_by_acronym(commit=true, except_submission_id: nil)
+        Class.unindexByQuery(search_query(except_submission_id: except_submission_id))
         Class.indexCommit(nil) if commit
-        #OntologySubmission.clear_indexed_content(acronym)
+      end
+
+      # Solr query for this ontology's term or property entries: all of them, those of
+      # one submission, or those of every submission except one.
+      def search_query(submission_id: nil, except_submission_id: nil)
+        self.bring(:acronym) if self.bring?(:acronym)
+        query = "submissionAcronym:\"#{acronym}\""
+        query += " AND submissionId:#{submission_id}" if submission_id
+        query += " AND -submissionId:#{except_submission_id}" if except_submission_id
+        query
       end
 
       def restricted?
