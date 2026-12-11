@@ -72,9 +72,41 @@ module LinkedData
         return attrs
       end
 
+      ##
+      # `email` is personal data, so it is only serialized for an administrator
+      # or for the owner of the record being serialized. Self-registration is
+      # open, so holding a valid API Key says nothing about privilege - the
+      # caller's identity, never the key, is what gates this attribute.
+      # See ncbo/bioportal-project#337.
+      def self.show_email?(inst, attrs)
+        return attrs if admin_or_owner?(inst)
+
+        attrs - [:email]
+      end
+
+      ##
+      # True when the request's authenticated user is an administrator, or is
+      # the very user being serialized. `Thread.current[:remote_user]` is set by
+      # Security::Authorization for every request carrying a resolvable API Key
+      # (and re-pointed at the authenticated user by the API's
+      # `update_current_user`); it is nil for unauthenticated requests, so this
+      # fails closed.
+      def self.admin_or_owner?(inst)
+        remote_user = Thread.current[:remote_user]
+        return false if remote_user.nil?
+        return true if remote_user.admin?
+
+        # `id` is an RDF::URI on persisted instances, and nil on unsaved ones.
+        inst_id = inst.id if inst.respond_to?(:id)
+        return false if inst_id.nil? || remote_user.id.nil?
+
+        inst_id.to_s.eql?(remote_user.id.to_s)
+      end
+
       def self.filter_attributes(inst)
         attrs = show_apikey?(inst)
         attrs = show_lastLoginAt?(attrs)
+        attrs = show_email?(inst, attrs)
         attrs
       end
 
