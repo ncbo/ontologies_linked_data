@@ -67,12 +67,6 @@ module LinkedData
                   property: lambda {|x| self.tree_view_property(x) },
                 enforce: [:list, :class]
 
-      #transitive parent
-      attribute :ancestors, namespace: :rdfs,
-                property: :subClassOf,
-                enforce: [:list, :class],
-                transitive: true
-
       attribute :children, namespace: :rdfs,
                   property: lambda {|x| self.tree_view_property(x) },
                   inverse: { on: :class , :attribute => :parents }

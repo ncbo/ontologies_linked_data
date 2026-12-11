@@ -384,6 +384,33 @@ class TestClassModel < LinkedData::TestOntologyCommon
     end
   end
 
+  # ancestors is computed by retrieve_ancestors, which walks subClassOf up to the root in the
+  # submission graph. Like descendants, it is not loaded by goo, so requesting it alongside
+  # other attributes (include=prefLabel,ancestors on a single class) must not make goo
+  # try to set it, and must still return every ancestor.
+  def test_ancestors_computed_by_retrieve_ancestors
+    model = LinkedData::Models::Class
+    assert_equal :retrieve_ancestors, model.attribute_settings(:ancestors)[:handler]
+    assert_nil model.range(:ancestors)
+    attrs = model.goo_attrs_to_load(%i[prefLabel ancestors])
+    refute attrs.any? { |a| a.is_a?(Hash) && a.key?(:ancestors) }, "ancestors should not be loaded by goo: #{attrs.inspect}"
+
+    if !LinkedData::Models::Ontology.find("BROTEST123").first
+      submission_parse("BROTEST123", "SOME BROTEST Bla", "./test/data/ontology_files/BRO_v3.2.owl", 123,
+                       process_rdf: true, index_search: false,
+                       run_metrics: false, reasoning: true)
+    end
+    os = LinkedData::Models::Ontology.find("BROTEST123").first.latest_submission(status: [:rdf])
+    statistical_Text_Analysis = "http://bioontology.org/ontologies/BiomedicalResourceOntology.owl#Statistical_Text_Analysis"
+    # Load the way the single-class API endpoint does, then serialize with ancestors requested
+    cls = model.find(RDF::URI.new(statistical_Text_Analysis)).in(os).include(attrs).first
+    json = MultiJson.load(LinkedData::Serializers.serialize(cls, :json, only: %i[prefLabel ancestors]))
+
+    path_ids = cls.paths_to_root.flatten.map { |c| c.id.to_s }.uniq - [statistical_Text_Analysis]
+    assert_includes path_ids, "http://bioontology.org/ontologies/BiomedicalResourceOntology.owl#Resource"
+    assert_equal path_ids.sort, json['ancestors'].map { |c| c['@id'] }.sort
+  end
+
   def test_bro_paths_to_root
     if !LinkedData::Models::Ontology.find("BROTEST123").first
       submission_parse("BROTEST123", "SOME BROTEST Bla", "./test/data/ontology_files/BRO_v3.2.owl", 123,
