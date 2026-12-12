@@ -259,6 +259,30 @@ class TestRackAuthorization < Minitest::Test
     assert_nil apikey_cookie
   end
 
+  # Routes that bypass security still run with a missing or invalid key; the
+  # cookie must only ever hold a key that was accepted
+  def test_apikey_cookie_not_saved_for_missing_or_invalid_key
+    html = { "HTTP_ACCEPT" => "text/html" }
+
+    get KEYLESS_URL, {}, html
+    assert_equal 200, last_response.status
+    assert_nil apikey_cookie, "no key: cookie should not be set"
+
+    get KEYLESS_URL, {}, html.merge("HTTP_AUTHORIZATION" => "apikey token=not-a-real-key")
+    assert_equal 200, last_response.status
+    assert_nil apikey_cookie, "invalid key: cookie should not be set"
+
+    LinkedData.settings.enable_security = false
+    get "/ontologies?apikey=not-a-real-key", {}, html
+    assert_equal 200, last_response.status
+    assert_nil apikey_cookie, "invalid key with security off: cookie should not be set"
+
+    # A valid key on the same kind of route is still remembered
+    get "/ontologies?apikey=#{@apikey}", {}, html
+    assert_equal 200, last_response.status
+    assert_includes apikey_cookie.to_s, "#{LinkedData::Security::Authorization::COOKIE_APIKEY_PARAM}=#{@apikey}"
+  end
+
   private
 
   def apikey_cookie

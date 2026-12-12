@@ -67,8 +67,12 @@ module LinkedData
           # unfrozen params so that they can be encoded by Rack using occurring after updating the gem RDF to  v3.0
           env["rack.request.form_hash"]&.transform_values!(&:dup)
           env["rack.request.query_hash"]&.transform_values!(&:dup)
+          # Routes that bypass security run even with a missing or invalid
+          # key; only remember a key that was accepted, so a bad one doesn't
+          # replace a good key the browser already holds.
+          key_accepted = status.eql?(200)
           status, headers, response = @app.call(env)
-          save_apikey_in_cookie(env, headers, apikey, params)
+          save_apikey_in_cookie(env, headers, apikey, params) if key_accepted
           [status, headers, response]
         end
       ensure
