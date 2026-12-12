@@ -102,6 +102,9 @@ module LinkedData
       ##
       # Inject a cookie with the API Key if it is present and we're in HTML content type
       COOKIE_APIKEY_PARAM = "ncbo_apikey"
+      # Each HTML response with an accepted key renews the cookie, so this is
+      # how long a browser keeps the key after its last visit.
+      COOKIE_APIKEY_LIFETIME = 30 * 24 * 60 * 60
 
       def save_apikey_in_cookie(env, headers, apikey, params)
         # If we're using HTML, inject the apikey in a cookie (ignores bad accept headers)
@@ -117,7 +120,7 @@ module LinkedData
         Rack::Utils.set_cookie_header!(headers, COOKIE_APIKEY_PARAM, {
           value: apikey,
           path: '/',
-          expires: Time.now + 90 * 24 * 60 * 60,
+          expires: Time.now + COOKIE_APIKEY_LIFETIME,
           # Keep the browser from attaching the key to requests that other
           # sites start (CSRF), from exposing it to page scripts, and from
           # sending it over plain HTTP once it was set over HTTPS.

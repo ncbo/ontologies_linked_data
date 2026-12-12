@@ -3,6 +3,7 @@ require "rack/builder"
 require "rack/test"
 require "json"
 require "logger"
+require "time"
 require_relative "../../lib/ontologies_linked_data"
 require_relative "../../config/config.test"
 
@@ -246,6 +247,8 @@ class TestRackAuthorization < Minitest::Test
     assert_includes cookie, "samesite=lax"
     assert_includes cookie, "httponly"
     refute_includes cookie, "secure", "a cookie set over plain HTTP must not be marked Secure"
+    expires = Time.httpdate(cookie[/expires=([^;]+)/i, 1])
+    assert_in_delta Time.now + 30 * 24 * 60 * 60, expires, 120, "cookie should expire 30 days out"
 
     # Behind the TLS-terminating proxy, which forwards the original scheme
     get "/ontologies?apikey=#{@apikey}", {}, html.merge("HTTP_X_FORWARDED_PROTO" => "https")
