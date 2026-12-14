@@ -174,6 +174,29 @@ class TestRackAuthorization < Minitest::Test
     assert_equal changed_apikey, LinkedData::Models::User.find("user2").include(:apikey).first.apikey
   end
 
+  # Every request looks the key up again, so a key stops working as soon as
+  # it is changed or its user is deleted.
+  def test_changed_or_deleted_apikey_is_rejected
+    get "/ontologies?apikey=#{@userapikey}"
+    assert_equal 200, last_response.status
+
+    get "/change_apikey?apikey=#{@admin.apikey}&username=user2"
+    assert_equal 200, last_response.status
+    new_apikey = LinkedData::Models::User.find("user2").include(:apikey).first.apikey
+
+    get "/ontologies?apikey=#{@userapikey}"
+    assert_equal 401, last_response.status
+    get "/ontologies?apikey=#{new_apikey}"
+    assert_equal 200, last_response.status
+    assert_equal new_apikey, MultiJson.load(last_response.body)
+
+    LinkedData.settings.enable_security = false
+    LinkedData::Models::User.find("user2").first.delete
+    LinkedData.settings.enable_security = true
+    get "/ontologies?apikey=#{new_apikey}"
+    assert_equal 401, last_response.status
+  end
+
   # Regression: ncbo/bioportal-internal-tracker#33. Referer is set by the
   # client, so it must not stand in for an API key.
   def test_referer_does_not_bypass_apikey
