@@ -48,8 +48,9 @@ class TestUserAuthentication < LinkedData::TestCase
     assert hash.eql?(u1.passwordHash)
   end
 
-  def test_update_hash
-    # SHA256 hash and password from old Java system
+  def test_legacy_hash_rejected
+    # SHA256 hash and its password from the pre-2013 Java system. Legacy hashes
+    # are no longer accepted; such users must reset their password.
     hash = "Pa7ZL/klD1M681Hx+0kZrjVwx5Eq9PsoAtII7XR+xWR0p90lgOE37hzXx1u7WiFF"
     pass = "123456789123456789123456789"
 
@@ -62,10 +63,8 @@ class TestUserAuthentication < LinkedData::TestCase
     assert u.valid?
     u.save
 
-    assert u.passwordHash.eql?(hash)
-    assert (not u.valid_password?(pass, u.passwordHash))
-    assert u.authenticate(pass)
-    assert u.valid_password?(pass, u.passwordHash)
+    refute u.authenticate(pass)
+    assert u.passwordHash.eql?(hash), "a failed login must not rewrite the stored hash"
   end
 
   def test_hash_not_assignable

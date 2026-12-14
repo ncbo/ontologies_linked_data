@@ -884,6 +884,34 @@ SELECT DISTINCT * WHERE {
     refute read_only_classes.empty?
   end
 
+  # Submissions link to their metrics rather than embedding them, so include=metrics and
+  # include=all do not load the metric attributes and serialize metrics as its URI.
+  def test_submission_serializes_metrics_as_link
+    _, _, ont_models = create_ontologies_and_submissions(ont_count: 1, submission_count: 1)
+    sub = ont_models.first.latest_submission(status: :any)
+    sub.bring_remaining
+    metrics = LinkedData::Models::Metric.new
+    %i[classes individuals properties maxDepth maxChildCount averageChildCount classesWithOneChild
+       classesWithMoreThan25Children classesWithNoDefinition].each { |attr| metrics.send("#{attr}=", 1) }
+    metrics.id = RDF::URI.new("#{sub.id}/metrics")
+    metrics.save
+    sub.metrics = metrics
+    sub.save
+
+    model = LinkedData::Models::OntologySubmission
+    assert_equal %i[contact ontology], model.hypermedia_settings[:embed]
+    [[:metrics], [:all]].each do |include|
+      attrs = model.goo_attrs_to_load(include)
+      refute attrs.any? { |a| a.is_a?(Hash) && a.key?(:metrics) },
+             "include=#{include.first} should not load metric attributes: #{attrs.inspect}"
+
+      loaded = model.find(sub.id).include(attrs).first
+      options = include == [:all] ? { all: true } : { only: include }
+      json = MultiJson.load(LinkedData::Serializers.serialize(loaded, :json, options))
+      assert_equal metrics.id.to_s, json['metrics'], "include=#{include.first}"
+    end
+  end
+
   def test_download_ontology_file
     begin
       server_url, server_thread, _ = start_server
@@ -1526,6 +1554,11 @@ eos
     assert_equal 165, metrics.classes
     assert_equal 78, metrics.properties
     assert_equal 26, metrics.individuals
+    assert_nil metrics.concepts
+    assert_nil metrics.conceptSchemes
+    assert_nil metrics.collections
+    assert_nil metrics.skosxlLabels
+    assert_equal 165, sub.class_count(Logger.new(TestLogFile.new))
     assert_equal 15, metrics.classesWithOneChild
     assert_equal 139, metrics.classesWithNoDefinition
     assert_equal 0, metrics.classesWithMoreThan25Children
@@ -1599,6 +1632,59 @@ eos
     metrics.bring_remaining
     assert_equal 133, metrics.classes
     assert_equal 8, metrics.maxDepth
+  end
+
+  def skos_metrics_for(acronym, file)
+    submission_parse(acronym, "#{acronym} testing SKOS metrics", file, 1,
+                     process_rdf: true, extract_metadata: false,
+                     index_search: false, run_metrics: true, diff: false)
+    sub = LinkedData::Models::Ontology.find(acronym).first.latest_submission(status: :any)
+    sub.bring_remaining
+    sub.bring(:submissionStatus)
+    assert_includes sub.submissionStatus.map(&:get_code_from_id), "METRICS"
+    metrics = sub.metrics
+    metrics.bring_remaining
+    [sub, metrics]
+  end
+
+  # Expected counts are distinct non-blank subjects of each rdf:type in the fixture files.
+  def test_skos_submission_metrics_count_concepts
+    sub, metrics = skos_metrics_for("SKOS-METRICS", "./test/data/ontology_files/efo_gwas.skos.owl")
+    logger = Logger.new(TestLogFile.new)
+
+    # The concept count is what the classes endpoint pages over (?s a skos:Concept)
+    concepts = LinkedData::Models::Class.in(sub).count
+    assert_equal 364, concepts
+    assert_equal concepts, metrics.concepts
+    assert_equal 2, metrics.conceptSchemes
+    assert_equal 2, metrics.collections
+    assert_equal 0, metrics.skosxlLabels
+    assert_equal concepts, sub.class_count(logger)
+    # OWLAPI's numbers count more than concepts; class_count used to return their sum
+    refute_equal concepts, metrics.classes + metrics.individuals
+  end
+
+  def test_skos_submission_metrics_count_collections_and_xl_labels
+    _sub, metrics = skos_metrics_for("SKOS-METRICS-XL",
+                                     "./test/data/ontology_files/thesaurusINRAE_nouv_structure.skos")
+
+    assert_equal 15632, metrics.concepts
+    assert_equal 66, metrics.conceptSchemes
+    assert_equal 2, metrics.collections
+    assert_equal 2, metrics.skosxlLabels
+  end
+
+  def test_skos_submission_metrics_without_concepts
+    # ncbo/ontologies_linked_data#271: a SKOS-registered RDFS vocabulary like DCTERMS has no
+    # skos:Concept, so its classes endpoint has no pages; class_count should say so.
+    sub, metrics = skos_metrics_for("SKOS-METRICS-DCT", "./test/data/ontology_files/dcterms_like.skos.rdf")
+    logger = Logger.new(TestLogFile.new)
+
+    assert_equal 0, LinkedData::Models::Class.in(sub).count
+    assert_equal 0, metrics.concepts
+    assert_equal 0, metrics.conceptSchemes
+    assert_operator metrics.classes + metrics.individuals, :>, 0
+    assert_equal 0, sub.class_count(logger)
   end
 
   def test_class_count_without_metrics
@@ -1744,6 +1830,73 @@ eos
     assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 2)
   end
 
+  # Indexing a new submission keeps the previous submission's entries until it
+  # finishes. A failed run still removes them, because the previous submission is
+  # archived once the new one parses; search keeps what the failed run indexed.
+  # Re-indexing the same submission clears its own entries first.
+  def test_index_terms_swaps_in_new_submission_entries
+    acronym = "IDXSWAPTEST"
+    options = { process_rdf: true, extract_metadata: false, index_search: true, index_properties: true }
+    submission_parse(acronym, "Index swap test", "./test/data/ontology_files/BRO_v3.4.owl", 1, options.dup)
+    submission_parse(acronym, "Index swap test", "./test/data/ontology_files/BRO_v3.5.owl", 2,
+                     options.merge(index_search: false, index_properties: false, delete: false))
+
+    count = lambda do |model, submission_id|
+      model.search("*:*", fq: "submissionAcronym:#{acronym} AND submissionId:#{submission_id}",
+                          rows: 0)["response"]["numFound"]
+    end
+    terms = count.call(LinkedData::Models::Class, 1)
+    assert_operator terms, :>, 0
+    assert_operator count.call(LinkedData::Models::OntologyProperty, 1), :>, 0
+
+    logger = Logger.new(TestLogFile.new)
+    fail_once = lambda do |sub|
+      # Fails after every page has been sent to Solr.
+      LinkedData::Utils::OntologyCSVWriter.any_instance.stubs(:close).raises(StandardError, "boom").then.returns(nil)
+      sub.index_terms(logger, commit: true)
+    ensure
+      LinkedData::Utils::OntologyCSVWriter.any_instance.unstub(:close)
+    end
+
+    # Re-indexing a submission removes entries of classes it no longer produces, and a
+    # failed re-index keeps what it indexed: here every page was sent before the failure.
+    LinkedData::Models::Class.search_client.index_document(
+      [{ id: "http://example.org/stale_#{acronym}_1", resource_id: "http://example.org/stale",
+         resource_model: "class", submissionAcronym: acronym, submissionId: 1 }], commit: true
+    )
+    assert_equal terms + 1, count.call(LinkedData::Models::Class, 1)
+    sub1 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 1).first
+    sub1.bring_remaining
+    fail_once.call(sub1)
+    assert_equal terms, count.call(LinkedData::Models::Class, 1), "a re-index kept a stale entry or lost terms"
+
+    # A failed run of a new submission keeps what it indexed and removes the rest.
+    sub2 = LinkedData::Models::OntologySubmission.where(ontology: [acronym: acronym], submissionId: 2).first
+    sub2.bring_remaining
+    fail_once.call(sub2)
+    assert_equal 0, count.call(LinkedData::Models::Class, 1), "a failed run left submission 1's terms"
+    new_terms = count.call(LinkedData::Models::Class, 2)
+    assert_operator new_terms, :>, 0, "a failed run removed the terms it indexed"
+
+    # The same for properties, failing before any batch is sent.
+    begin
+      LinkedData::Models::OntologyProperty.stubs(:indexBatch).raises(StandardError, "boom")
+      sub2.index_properties(logger, commit: true)
+    ensure
+      LinkedData::Models::OntologyProperty.unstub(:indexBatch)
+    end
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 1), "a failed run left submission 1's properties"
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 2)
+
+    # A successful run overwrites the failed run's entries in place.
+    sub2.index_terms(logger, commit: true)
+    sub2.index_properties(logger, commit: true)
+    assert_equal 0, count.call(LinkedData::Models::Class, 1)
+    assert_equal new_terms, count.call(LinkedData::Models::Class, 2)
+    assert_equal 0, count.call(LinkedData::Models::OntologyProperty, 1)
+    assert_operator count.call(LinkedData::Models::OntologyProperty, 2), :>, 0
+  end
+
   def test_copy_file_repository_from_tempfile
     # Simulate a Rack Tempfile upload from tmpdir;
     # tmpfile get 0600 permission and we need 660 for the copy to repository
@@ -1821,17 +1974,21 @@ eos
     assert_nil RequestStore.store[:requested_lang]
   end
 
-  def test_index_terms_clears_existing_term_docs_by_acronym
+  def test_index_terms_removes_other_submissions_terms_after_indexing
     ontology = mock("ontology")
     ontology.stubs(:bring?).with(:acronym).returns(false)
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("NPDX")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/npdx-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
@@ -1867,7 +2024,9 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("PAGING")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     language = mock("language")
     language.expects(:skos?).returns(false)
@@ -1875,6 +2034,8 @@ eos
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/paging-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(language)
@@ -1931,11 +2092,15 @@ eos
     ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
     ontology.stubs(:acronym).returns("NOCSV")
     ontology.stubs(:provisionalClasses).returns([])
-    ontology.expects(:unindex_by_acronym).with(false)
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
     submission.stubs(:id).returns(RDF::URI.new("http://example.org/submissions/nocsv"))
@@ -1968,10 +2133,13 @@ eos
     ontology.stubs(:acronym).returns("FRESH")
     ontology.stubs(:provisionalClasses).returns([])
     ontology.expects(:unindex_by_acronym).never
+    LinkedData::Models::Class.expects(:unindexByQuery).never
 
     submission = mock("submission")
     submission.stubs(:bring?).with(:ontology).returns(false)
     submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
     submission.stubs(:csv_path).returns("/tmp/fresh-classes.csv")
     submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
     submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
@@ -1998,6 +2166,43 @@ eos
     indexer.stubs(:compute_ancestors_map).returns({})
 
     indexer.send(:index, Logger.new(TestLogFile.new), commit: false, optimize: false, unindex_existing: false)
+  ensure
+    LinkedData::Models::Class.ancestors_cache = nil
+  end
+
+  def test_index_terms_failure_still_removes_other_submissions_terms
+    provisional_class = mock("provisional-class")
+    provisional_class.expects(:index).once
+    ontology, csv_writer, paging, indexer = mock_failing_term_indexer("FAILPAGE", [provisional_class])
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1).once
+    # Closing the CSV file after the failure fails too; the swap must still run.
+    csv_writer.expects(:close).once.raises(Errno::ENOSPC)
+    paging.expects(:all).raises(StandardError, "page fetch failed")
+
+    error = assert_raises(StandardError) do
+      indexer.send(:index, Logger.new(TestLogFile.new), commit: false, optimize: false)
+    end
+    assert_equal "page fetch failed", error.message
+  ensure
+    LinkedData::Models::Class.ancestors_cache = nil
+  end
+
+  def test_index_terms_retries_failed_removal_of_other_submissions_terms
+    provisional_class = mock("provisional-class")
+    provisional_class.expects(:index).once
+    ontology, csv_writer, paging, indexer = mock_failing_term_indexer("FAILSWAP", [provisional_class])
+    ontology.expects(:unindex_by_acronym).with(false, except_submission_id: 1).twice
+            .raises(StandardError, "commit timed out").then.returns(nil)
+    csv_writer.expects(:close).twice
+    empty_page = []
+    empty_page.define_singleton_method(:total_pages) { 0 }
+    empty_page.define_singleton_method(:next?) { false }
+    paging.expects(:all).returns(empty_page)
+
+    error = assert_raises(StandardError) do
+      indexer.send(:index, Logger.new(TestLogFile.new), commit: false, optimize: false)
+    end
+    assert_equal "commit timed out", error.message
   ensure
     LinkedData::Models::Class.ancestors_cache = nil
   end
@@ -2036,12 +2241,21 @@ eos
                      process_rdf: true, extract_metadata: false,
                      index_search: false, run_metrics: true, diff: false)
 
+    # Production metrics were computed before metrics counted SKOS concepts, so class_count
+    # falls back to OWLAPI classes + individuals. Drop the concept count to get there.
+    sub = LinkedData::Models::Ontology.find(acronym).first.latest_submission(status: :any)
+    sub.bring(:metrics)
+    metrics = sub.metrics
+    metrics.bring_remaining
+    metrics.concepts = nil
+    metrics.save
+
     sub = LinkedData::Models::Ontology.find(acronym).first.latest_submission(status: :any)
     sub.bring_remaining
     sub.ontology.bring_remaining
     logger = Logger.new(TestLogFile.new)
     assert_operator sub.class_count(logger), :>, 0,
-                    "metrics from the first run should report a non-zero count for this fixture"
+                    "metrics without a concept count should report a non-zero count for this fixture"
     assert_equal 0, LinkedData::Models::Class.in(sub).count
 
     sub.generate_missing_labels(logger)
@@ -2056,6 +2270,44 @@ eos
   end
 
   private
+
+  # A term indexer for submission 1 of a mocked SKOS ontology. The caller sets the
+  # expectations on unindex_by_acronym, csv_writer.close and paging.all.
+  def mock_failing_term_indexer(acronym, provisional_classes)
+    ontology = mock("ontology")
+    ontology.stubs(:bring?).with(:acronym).returns(false)
+    ontology.stubs(:bring?).with(:provisionalClasses).returns(false)
+    ontology.stubs(:acronym).returns(acronym)
+    ontology.stubs(:provisionalClasses).returns(provisional_classes)
+    ontology.stubs(:search_query).with(submission_id: 1).returns("own-entries")
+    LinkedData::Models::Class.expects(:unindexByQuery).with("own-entries")
+
+    csv_path = "/tmp/#{acronym.downcase}-classes.csv"
+    submission = mock("submission")
+    submission.stubs(:bring?).with(:ontology).returns(false)
+    submission.stubs(:ontology).returns(ontology)
+    submission.stubs(:bring?).with(:submissionId).returns(false)
+    submission.stubs(:submissionId).returns(1)
+    submission.stubs(:csv_path).returns(csv_path)
+    submission.stubs(:loaded_attributes).returns([:hasOntologyLanguage])
+    submission.stubs(:hasOntologyLanguage).returns(stub(skos?: true))
+    submission.stubs(:id).returns(RDF::URI.new("http://example.org/submissions/#{acronym.downcase}"))
+
+    csv_writer = mock("csv-writer")
+    csv_writer.expects(:open).with(ontology, csv_path)
+    LinkedData::Utils::OntologyCSVWriter.expects(:new).returns(csv_writer)
+
+    paging = mock("class-paging")
+    paging.expects(:include).with(:unmapped).returns(paging)
+    paging.expects(:aggregate).with(:count, :children).returns(paging)
+    paging.expects(:page).with(0, 2500).returns(paging)
+    paging.expects(:page).with(1, 2500).returns(paging)
+    LinkedData::Models::Class.expects(:in).with(submission).returns(paging)
+
+    indexer = LinkedData::Services::OntologySubmissionIndexer.new(submission)
+    indexer.stubs(:compute_ancestors_map).returns({})
+    [ontology, csv_writer, paging, indexer]
+  end
 
   # Creates BRO 3.4 (older) and BRO 3.5 (newer) submissions of one ontology,
   # each uploaded as a plain, zipped (:zip) or gzipped (:gz) file.
