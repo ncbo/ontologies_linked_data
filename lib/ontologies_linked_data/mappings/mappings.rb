@@ -242,26 +242,28 @@ module LinkedData
         return mappedClass
     end
 
+    # Triples that link this ontology's classes to their REST mappings, for a
+    # new submission's graph. A mapping records each class as
+    # "urn:<ACRONYM>:<class id>". Only the URNs of this ontology are fetched,
+    # in one query; the trailing colon keeps an acronym from matching another
+    # that starts with it (NCI and NCIT).
     def self.migrate_rest_mappings(acronym)
-      mappings = LinkedData::Models::RestBackupMapping
-                  .where.include(:uuid, :class_urns, :process).all
-      if mappings.length == 0
-        return []
-      end
-      triples = []
+      urn_prefix = "urn:#{acronym}:"
+      backup = LinkedData::Models::RestBackupMapping
+      query = <<~SPARQL
+        SELECT DISTINCT ?id ?urn WHERE {
+          GRAPH <#{backup.type_uri}> {
+            ?id <#{backup.attribute_uri(:class_urns)}> ?urn .
+            FILTER(STRSTARTS(STR(?urn), #{RDF::Literal.new(urn_prefix).to_ntriples}))
+          }
+        }
+      SPARQL
 
       rest_predicate = mapping_predicates()["REST"][0]
-      mappings.each do |m|
-        m.class_urns.each do |u|
-          u = u.to_s
-          if u.start_with?("urn:#{acronym}")
-            class_id = u.split(":")[2..-1].join(":")
-            triples <<
-              " <#{class_id}> <#{rest_predicate}> <#{m.id}> . "
-          end
-        end
+      Goo.sparql_query_client.query(query).map do |sol|
+        class_id = sol[:urn].to_s.delete_prefix(urn_prefix)
+        " <#{class_id}> <#{rest_predicate}> <#{sol[:id]}> . "
       end
-      return triples
     end
 
     def self.delete_rest_mapping(mapping_id)
