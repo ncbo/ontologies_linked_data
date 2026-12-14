@@ -63,14 +63,7 @@ module LinkedData
             default_attrs.delete(e)
             embed_class = self.range(e)
             next if embed_class.nil? || !embed_class.ancestors.include?(LinkedData::Models::Base)
-            #hack to avoid nested unmapped queries in class
-            if (self.model_name == :class)
-              if attributes && attributes.include?(:properties)
-                attributes = attributes.dup
-                attributes.delete :properties
-              end
-            end
-            embed_attrs[e] = embed_class.goo_attrs_to_load(attributes, level += 1)
+            embed_attrs[e] = embed_class.goo_attrs_to_load(embedded_attrs_request(attributes, embed_class), level + 1)
           end
         end
 
@@ -123,6 +116,23 @@ module LinkedData
 
         return default_attrs
       end
+
+      ##
+      # The attribute list to request from an embedded model in goo_attrs_to_load.
+      # The serializer renders an embedded object of another model with that model's
+      # defaults, not the caller's `include` list, so that model loads its defaults
+      # (or everything, for `include=all`). Passing the caller's list instead would
+      # ask, say, Contact for `[:contact]` and load nothing useful
+      # (ontoportal-lirmm/ontologies_api#108). An embedded object of the same model,
+      # such as a class's children, is rendered with the caller's list, so it loads that.
+      def self.embedded_attrs_request(attributes, embed_class)
+        # Avoid nested unmapped queries in classes
+        attributes -= [:properties] if model_name == :class
+        return attributes if attributes.first == :all
+
+        embed_class == self ? attributes : []
+      end
+      private_class_method :embedded_attrs_request
 
       ##
       # Compiles a list of aggregate-type attributes that need to be loaded for this request
