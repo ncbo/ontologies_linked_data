@@ -1,9 +1,5 @@
 require_relative '../test_case'
 
-# goo_attrs_to_load expands embedded attributes (hypermedia `embed`) into a
-# nested load list for the embedded model. A request such as
-# `include=subscription` must load the embedded subscriptions' own fields, not
-# the caller's attribute names (ontoportal-lirmm/ontologies_api#108).
 class TestEmbeddedAttrsToLoad < LinkedData::TestCase
   USER = LinkedData::Models::User
   SUBSCRIPTION = LinkedData::Models::Users::Subscription
@@ -75,8 +71,6 @@ class TestEmbeddedAttrsToLoad < LinkedData::TestCase
     assert_equal ONTOLOGY.goo_attrs_to_load([:all], 1), nested(attrs, :ontology)
   end
 
-  # A class embeds other classes, which the serializer renders with the
-  # caller's `include` list, so they still load the requested attributes.
   def test_same_model_embed_keeps_requested_attributes
     children_attrs = nested(CLASS.goo_attrs_to_load(%i[prefLabel children properties]), :children)
     assert_includes children_attrs, :prefLabel

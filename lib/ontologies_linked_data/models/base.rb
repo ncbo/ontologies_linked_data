@@ -117,14 +117,8 @@ module LinkedData
         return default_attrs
       end
 
-      ##
-      # The attribute list to request from an embedded model in goo_attrs_to_load.
       # The serializer renders an embedded object of another model with that model's
-      # defaults, not the caller's `include` list, so that model loads its defaults
-      # (or everything, for `include=all`). Passing the caller's list instead would
-      # ask, say, Contact for `[:contact]` and load nothing useful
-      # (ontoportal-lirmm/ontologies_api#108). An embedded object of the same model,
-      # such as a class's children, is rendered with the caller's list, so it loads that.
+      # defaults, and one of the same model with the caller's `include` list.
       def self.embedded_attrs_request(attributes, embed_class)
         # Avoid nested unmapped queries in classes
         attributes -= [:properties] if model_name == :class
