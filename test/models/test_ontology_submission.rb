@@ -367,6 +367,22 @@ SELECT DISTINCT * WHERE {
                  roots
   end
 
+  # mod:createdProperty / mod:modifiedProperty declared on the ontology are
+  # extracted into createdProperty / modifiedProperty, not into each other.
+  def test_extract_object_date_properties
+    submission_parse("OBJDATEPROPS", "Object date properties TEST",
+                     "./test/data/ontology_files/object_date_properties.owl", 1,
+                     process_rdf: true, extract_metadata: true)
+
+    sub = LinkedData::Models::OntologySubmission
+          .where(ontology: [acronym: "OBJDATEPROPS"], submissionId: 1)
+          .include(:createdProperty, :modifiedProperty).first
+    refute_nil sub
+
+    assert_equal RDF::URI.new("http://purl.org/pav/createdOn"), sub.createdProperty
+    assert_equal RDF::URI.new("http://purl.org/pav/lastUpdateOn"), sub.modifiedProperty
+  end
+
   # An ontology without IAO:0000700 leaves hasOntologyRootTerm empty (not an error).
   def test_extract_ontology_root_terms_absent
     submission_parse("NOROOTTERMS", "No root terms TEST",

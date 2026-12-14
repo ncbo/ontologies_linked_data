@@ -931,9 +931,9 @@ synonymProperty:
     "MOD: Property used to specify objects synonyms." ]
   extractedMetadata: true
   enforcedValues: {
-    "http://www.w3.org/2004/02/skos/core#altLabel ": "skos:altLabel",
-    "http://purl.org/dc/terms/alternative ": "dcterms:alternative",
-    "http://schema.org/alternateName": "schema:alternativeName",
+    "http://www.w3.org/2004/02/skos/core#altLabel": "skos:altLabel",
+    "http://purl.org/dc/terms/alternative": "dcterms:alternative",
+    "http://schema.org/alternateName": "schema:alternateName",
     "http://www.geneontology.org/formats/oboInOwl#hasSynonym": "oboInOwl:hasSynonym",
     "http://www.geneontology.org/formats/oboInOwl#hasExactSynonym": "oboInOwl:hasExactSynonym",
     "http://www.geneontology.org/formats/oboInOwl#hasNarrowSynonym": "oboInOwl:hasNarrowSynonym",
@@ -953,9 +953,9 @@ definitionProperty:
   enforcedValues: {
     "http://www.w3.org/2004/02/skos/core#definition": "skos:definition",
     "http://www.w3.org/2000/01/rdf-schema#comment": "rdfs:comment",
-    "http://purl.org/dc/terms/description ": "dcterms:description",
+    "http://purl.org/dc/terms/description": "dcterms:description",
     "http://purl.org/dc/elements/1.1/description": "dc:description",
-    "http://schema.org/description ": "schema:decription",
+    "http://schema.org/description": "schema:description",
     "http://www.geneontology.org/formats/oboInOwl#hasDefinition": "oboInOwl:hasDefinition"
   }
   metadataMappings: [ "mod:definitionProperty" ]
@@ -1002,17 +1002,17 @@ createdProperty:
     "MOD: Property used to specify the date of creation of a class or another object in the ontology." ]
   extractedMetadata: true
   enforcedValues: {
-    "http://purl.org/dc/terms/created ": "dcterms:created",
-    "http://purl.org/dc/terms/issued ": "dcterms:issued",
+    "http://purl.org/dc/terms/created": "dcterms:created",
+    "http://purl.org/dc/terms/issued": "dcterms:issued",
     "http://purl.org/dc/terms/date": "dcterms:date",
     "http://purl.org/dc/elements/1.1/date": "dc:date",
-    "http://purl.org/pav/authoredOn ": "pav:authoredOn",
+    "http://purl.org/pav/authoredOn": "pav:authoredOn",
     "http://purl.org/pav/contributedOn": "pav:contributedOn",
     "http://purl.org/pav/createdOn": "pav:createdOn",
     "http://schema.org/dateCreated": "schema:dateCreated",
     "http://www.w3.org/ns/prov#generatedAtTime": "prov:generatedAtTime"
   }
-  metadataMappings: [ "mod:modifiedProperty" ]
+  metadataMappings: [ "mod:createdProperty" ]
 
 #Object modification date property
 modifiedProperty:
@@ -1023,16 +1023,16 @@ modifiedProperty:
     "MOD: Property used to specify the date of modification of a class or another object in the ontology." ]
   extractedMetadata: true
   enforcedValues: {
-    "http://purl.org/dc/terms/modified ": "dc:modified",
-    "http://purl.org/dc/terms/issued ": "dcterms:issued",
+    "http://purl.org/dc/terms/modified": "dcterms:modified",
+    "http://purl.org/dc/terms/issued": "dcterms:issued",
     "http://purl.org/dc/terms/date": "dcterms:date",
     "http://purl.org/dc/elements/1.1/date": "dc:date",
-    "http://purl.org/pav/authoredOn ": "pav:authoredOn",
+    "http://purl.org/pav/authoredOn": "pav:authoredOn",
     "http://purl.org/pav/contributedOn": "pav:contributedOn",
     "http://purl.org/pav/lastUpdateOn": "pav:lastUpdateOn",
     "http://schema.org/dateModified": "schema:dateModified"
   }
-  metadataMappings: [ "mod:createdProperty" ]
+  metadataMappings: [ "mod:modifiedProperty" ]
 
 #Hierarchy property
 hierarchyProperty:

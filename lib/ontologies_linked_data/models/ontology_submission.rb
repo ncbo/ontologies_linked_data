@@ -39,8 +39,8 @@ module LinkedData
       attribute :hierarchyProperty, type: :uri, default: ->(s) { default_hierarchy_property(s) }
       attribute :obsoleteProperty, type: :uri, default: ->(s) { Goo.vocabulary(:owl)[:deprecated] }
       attribute :obsoleteParent, type: :uri
-      attribute :createdProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dc)[:created] }
-      attribute :modifiedProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dc)[:modified] }
+      attribute :createdProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dcterms)[:created] }
+      attribute :modifiedProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dcterms)[:modified] }
 
       # Ontology metadata
       # General metadata
