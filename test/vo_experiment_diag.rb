@@ -8,6 +8,7 @@ require 'uri'
 module VoDiag
   STATS = Hash.new(0)
   FLAG = File.expand_path('../.fast_fallback_off', __dir__)
+  IDENTITY_FLAG = File.expand_path('../.vo_identity', __dir__)
 
   def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
@@ -28,6 +29,15 @@ module VoDiag
     ensure
       STATS[:connects] += 1
       STATS[:connect_s] += VoDiag.now - t
+      STATS[:store_connects] += 1 if address == ENV['GOO_HOST']
+    end
+  end
+
+  # Ask the triplestore (only) not to compress, which keeps Virtuoso's keep-alive working.
+  module IdentityEncoding
+    def request(req, body = nil, &block)
+      req['Accept-Encoding'] = 'identity' if address == ENV['GOO_HOST']
+      super
     end
   end
 
@@ -39,11 +49,14 @@ module VoDiag
     cpu = File.read('/proc/cpuinfo')[/^model name\s*:\s*(.*)$/, 1] rescue '?'
     log "ruby=#{RUBY_VERSION} fast_fallback=#{ff} nproc=#{Etc.nprocessors rescue '?'} cpu=#{cpu.inspect}"
     log "resolv.conf=#{(File.read('/etc/resolv.conf').lines.grep_v(/^#/).map(&:strip).reject(&:empty?).join(' | ') rescue '?')}"
+    identity = File.exist?(IDENTITY_FLAG)
+    log "store Accept-Encoding: #{identity ? 'identity' : 'Net::HTTP default (gzip)'}"
     microbench
     Net::HTTP.prepend(ConnectTiming)
+    Net::HTTP.prepend(IdentityEncoding) if identity
     at_exit do
-      log format('suite connects=%d connect_total=%.1fs avg=%.2fms',
-                 STATS[:connects], STATS[:connect_s], STATS[:connect_s] * 1000.0 / [STATS[:connects], 1].max)
+      log format('suite connects=%d store_connects=%d connect_total=%.1fs avg=%.2fms',
+                 STATS[:connects], STATS[:store_connects], STATS[:connect_s], STATS[:connect_s] * 1000.0 / [STATS[:connects], 1].max)
     end
   end
 

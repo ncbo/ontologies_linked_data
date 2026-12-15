@@ -1,8 +1,10 @@
 name: Docker Unit Tests
 
 # THROWAWAY CI EXPERIMENT (experiment/vo_fast_fallback) -- do not merge.
-# Repeats the VO suite with Ruby 3.4's tcp_fast_fallback on vs off, plus one AG
-# job for comparison; test/vo_experiment_diag.rb prints VODIAG lines.
+# Round 2: gzip vs no compression for Virtuoso, with Ruby 3.4's tcp_fast_fallback off
+# everywhere so the slow-connect issue is out of the picture.
+#  - suite: full VO suite, store Accept-Encoding default (gzip) vs identity, 4x each
+#  - bench: bench/run_gzip_bench.sh query benchmark by result size, 2 runners
 
 on:
   push:
@@ -10,45 +12,44 @@ on:
       - 'experiment/vo_fast_fallback'
 
 jobs:
-  test:
+  suite:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { backend: vo, fast_fallback: on,  rep: 1 }
-          - { backend: vo, fast_fallback: on,  rep: 2 }
-          - { backend: vo, fast_fallback: on,  rep: 3 }
-          - { backend: vo, fast_fallback: on,  rep: 4 }
-          - { backend: vo, fast_fallback: off, rep: 1 }
-          - { backend: vo, fast_fallback: off, rep: 2 }
-          - { backend: vo, fast_fallback: off, rep: 3 }
-          - { backend: vo, fast_fallback: off, rep: 4 }
-          - { backend: ag, fast_fallback: on,  rep: 1 }
-    name: test (${{ matrix.backend }}, ff=${{ matrix.fast_fallback }}, ${{ matrix.rep }})
-
+        encoding: [gzip, identity]
+        rep: [1, 2, 3, 4]
+    name: suite (vo, ff=off, ${{ matrix.encoding }}, ${{ matrix.rep }})
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Ruby from .ruby-version
-        uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@v1
         with:
           ruby-version: .ruby-version
           bundler-cache: true
-
       - name: Runner diagnostics
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'
+      - name: Experiment flags
         run: |
-          lscpu | grep -E 'Model name|^CPU\(s\)'
-          free -g | head -2
-          docker version --format 'docker server {{.Server.Version}}'
-
-      - name: Disable tcp_fast_fallback
-        if: matrix.fast_fallback == 'off'
-        run: touch .fast_fallback_off
-
+          touch .fast_fallback_off
+          if [ "${{ matrix.encoding }}" = identity ]; then touch .vo_identity; fi
       - name: Run unit tests
         env:
           CI: "true"
           TESTOPTS: "--verbose"
-        run: bundle exec rake "test:docker:${{ matrix.backend }}:container"
+        run: bundle exec rake "test:docker:vo:container"
+
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2]
+    name: bench (${{ matrix.rep }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner diagnostics
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'
+      - name: Query benchmark
+        run: ./bench/run_gzip_bench.sh
