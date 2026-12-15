@@ -1333,6 +1333,12 @@ SELECT DISTINCT * WHERE {
       cc = r.aggregates ? r.childrenCount : nil
       assert_equal((cc > 0), r.hasChildren, "hasChildren/childrenCount mismatch for #{r.id}") unless cc.nil?
     end
+
+    # The classes controller's sort=true path passes the scheme keywords too.
+    sorted = os.roots_sorted([:hasChildren], concept_schemes: [], concept_collections: [])
+    assert_equal roots.map { |r| r.id.to_s }.sort, sorted.map { |r| r.id.to_s }.sort
+    labels = sorted.map { |r| (r.prefLabel.to_s.empty? ? r.id.to_s : r.prefLabel).downcase }
+    assert_equal labels.sort, labels
   end
 
   #escaping sequences

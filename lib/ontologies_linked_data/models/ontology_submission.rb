@@ -854,8 +854,8 @@ module LinkedData
         RDF::URI.new(self.uri)
       end
 
-      def roots_sorted(extra_include=nil)
-        classes = roots(extra_include)
+      def roots_sorted(extra_include = [], concept_schemes: [], concept_collections: [])
+        classes = roots(extra_include, concept_schemes: concept_schemes, concept_collections: concept_collections)
         LinkedData::Models::Class.sort_classes(classes)
       end
 
