@@ -1,3 +1,4 @@
+require_relative 'vo_experiment_diag' # THROWAWAY CI EXPERIMENT
 # Start simplecov if this is a coverage task or if it is run in the CI pipeline
 if ENV['COVERAGE'] == 'true' || ENV['CI'] == 'true'
   require 'simplecov'

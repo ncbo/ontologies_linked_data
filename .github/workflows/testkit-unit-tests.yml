@@ -1,46 +1,35 @@
 name: Docker Unit Tests
 
+# THROWAWAY CI EXPERIMENT (experiment/vo_fast_fallback) -- do not merge.
+# Repeats the VO suite with Ruby 3.4's tcp_fast_fallback on vs off, plus one AG
+# job for comparison; test/vo_experiment_diag.rb prints VODIAG lines.
+
 on:
   push:
     branches:
-      - '**'
-    tags-ignore:
-      - '**'
-  pull_request:
-
-env:
-  # CI execution mode for backend tests:
-  # - container: run `test:docker:<backend>:container` (default)
-  # - native: run `test:docker:<backend>` on host Ruby
-  OPTK_CI_RUN_MODE: ${{ vars.OPTK_CI_RUN_MODE || 'container' }}
-  # Example override to force native mode in this workflow file:
-  # OPTK_CI_RUN_MODE: native
+      - 'experiment/vo_fast_fallback'
 
 jobs:
-  prepare:
-    runs-on: ubuntu-latest
-    outputs:
-      backends: ${{ steps.cfg.outputs.backends }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - id: cfg
-        name: Read backend matrix from .ontoportal-testkit.yml
-        run: |
-          BACKENDS=$(ruby -ryaml -rjson -e 'c=YAML.safe_load_file(".ontoportal-testkit.yml") || {}; b=c["backends"] || %w[fs ag vo gd]; puts JSON.generate(b)')
-          echo "backends=$BACKENDS" >> "$GITHUB_OUTPUT"
-
   test:
-    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        backend: ${{ fromJson(needs.prepare.outputs.backends) }}
+        include:
+          - { backend: vo, fast_fallback: on,  rep: 1 }
+          - { backend: vo, fast_fallback: on,  rep: 2 }
+          - { backend: vo, fast_fallback: on,  rep: 3 }
+          - { backend: vo, fast_fallback: on,  rep: 4 }
+          - { backend: vo, fast_fallback: off, rep: 1 }
+          - { backend: vo, fast_fallback: off, rep: 2 }
+          - { backend: vo, fast_fallback: off, rep: 3 }
+          - { backend: vo, fast_fallback: off, rep: 4 }
+          - { backend: ag, fast_fallback: on,  rep: 1 }
+    name: test (${{ matrix.backend }}, ff=${{ matrix.fast_fallback }}, ${{ matrix.rep }})
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
       - name: Set up Ruby from .ruby-version
         uses: ruby/setup-ruby@v1
@@ -48,44 +37,18 @@ jobs:
           ruby-version: .ruby-version
           bundler-cache: true
 
-      - name: Set up Java 17 (native mode)
-        if: env.OPTK_CI_RUN_MODE == 'native'
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Install native system dependencies
-        if: env.OPTK_CI_RUN_MODE == 'native'
+      - name: Runner diagnostics
         run: |
-          sudo apt-get update
-          sudo apt-get install -y raptor2-utils
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+          free -g | head -2
+          docker version --format 'docker server {{.Server.Version}}'
+
+      - name: Disable tcp_fast_fallback
+        if: matrix.fast_fallback == 'off'
+        run: touch .fast_fallback_off
 
       - name: Run unit tests
         env:
           CI: "true"
           TESTOPTS: "--verbose"
-          # Native mode runs the bare task, which must stay native even if the
-          # runner's environment exports OPTK_RUN_MODE (a self-hosted runner,
-          # say); the :container tasks ignore it.
-          OPTK_RUN_MODE: native
-          BACKEND: ${{ matrix.backend }}
-        run: |
-          MODE="${OPTK_CI_RUN_MODE:-container}"
-          TASK="test:docker:${BACKEND}"
-          if [ "$MODE" = "container" ]; then
-            TASK="${TASK}:container"
-          elif [ "$MODE" != "native" ]; then
-            echo "Invalid OPTK_CI_RUN_MODE=$MODE (expected container or native)"
-            exit 1
-          fi
-
-          bundle exec rake "$TASK"
-
-      - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          flags: unittests,${{ matrix.backend }}
-          verbose: true
-          fail_ci_if_error: false
+        run: bundle exec rake "test:docker:${{ matrix.backend }}:container"
