@@ -488,7 +488,7 @@ module LinkedData
     } 
     FILTER(!BOUND(?viewOf))
       eos
-      ids_query.gsub!("include_views_filter", include_views_filter)
+      ids_query = ids_query.gsub("include_views_filter", include_views_filter)
       epr = Goo.sparql_query_client(:main)
       solutions = epr.query(ids_query)
       latest_ids = {}
