@@ -6,10 +6,13 @@ require 'fileutils'
 # on the path is not on its parent's first page, the tree must still expand
 # that ancestor and every level below it down to the requested class.
 #
-# The fixture is Root -> Sibling NNN (SIBLINGS of them) -> Middle NNN -> Leaf NNN,
-# so Root has more children than fit on one page. Page order is up to the
-# store, so each test asks the store which siblings landed on Root's first page
-# and picks one that did not.
+# The fixture is Root -> Top -> Sibling NNN (SIBLINGS of them) -> Middle NNN
+# and Middle2 NNN -> Leaf NNN, so Top has more children than fit on one page,
+# the walk must carry on below a node appended mid-tree, and Leaf NNN has two
+# parents whose paths both cross Top's paging boundary (the SNOMEDCT shape in
+# ncbo/ontologies_linked_data#113). Page order is up to the store, so each test
+# asks the store which siblings landed on Top's first page and picks one that
+# did not.
 class TestClassTreeThreshold < LinkedData::TestOntologyCommon
   THRESHOLD = 99 # Concept::Tree#tree
   SIBLINGS = 150
@@ -34,7 +37,8 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
     assert_path_expanded(tree, OWL_NS, n)
 
     # Serialize the way /classes/:cls/tree does (its request_display sets
-    # serialize_nested so children nest) and follow the path in the JSON.
+    # serialize_nested so children nest) and follow the path in the JSON,
+    # through whichever parent of Leaf path_to_root picked.
     sub.bring(:ontology) if sub.bring?(:ontology)
     sub.ontology.bring(:acronym) if sub.ontology.bring?(:acronym)
     json = JSON.parse(LinkedData::Serializers::JSON.serialize(
@@ -42,9 +46,9 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
               params: { 'serialize_nested' => true }
     ))
     node = json.first
-    %W[Sibling#{n} Middle#{n} Leaf#{n}].each do |name|
-      node = node['children'].find { |c| c['@id'] == "#{OWL_NS}#{name}" }
-      refute_nil node, "#{name} missing from the serialized tree"
+    path_nodes(tree, OWL_NS, n).map { |c| c.id.to_s }.each do |id|
+      node = node['children'].find { |c| c['@id'] == id }
+      refute_nil node, "#{id} missing from the serialized tree"
     end
     assert_equal [], node['children']
     assert_equal false, node['hasChildren']
@@ -57,7 +61,7 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
     tree = class_in(sub, OWL_NS, "Leaf#{n}").tree_sorted
 
     assert_path_expanded(tree, OWL_NS, n)
-    labels = tree.children.map(&:prefLabel)
+    labels = path_nodes(tree, OWL_NS, n).first.children.map(&:prefLabel)
     assert_equal labels.sort_by(&:downcase), labels
   end
 
@@ -70,8 +74,10 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
     tree = class_in(sub, OWL_NS, "Sibling#{n}").tree
 
     assert_equal "#{OWL_NS}Root", tree.id.to_s
-    assert_equal THRESHOLD + 1, tree.children.length
-    target = tree.children.select { |c| c.id.to_s == "#{OWL_NS}Sibling#{n}" }
+    assert_equal ["#{OWL_NS}Top"], tree.children.map { |c| c.id.to_s }
+    top = tree.children.first
+    assert_equal THRESHOLD + 1, top.children.length
+    target = top.children.select { |c| c.id.to_s == "#{OWL_NS}Sibling#{n}" }
     assert_equal 1, target.length
     assert_equal [], target.first.children
     assert target.first.hasChildren
@@ -112,47 +118,52 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
 
   private
 
-  # Root's children are its first page plus the out-of-page Sibling n; the
-  # path below Sibling n is fully expanded and everything else is collapsed.
+  # Top's children are its first page plus the out-of-page Sibling n; the path
+  # below Sibling n, through one of Leaf n's parents, is fully expanded and
+  # everything else is collapsed.
   def assert_path_expanded(tree, ns, n)
     assert_equal "#{ns}Root", tree.id.to_s
-    assert_equal THRESHOLD + 1, tree.children.length,
-      "Root should list its first page plus the out-of-page Sibling#{n}"
+    top, sibling, middle, leaf = path_nodes(tree, ns, n)
+    assert_equal ["#{ns}Top"], tree.children.map { |c| c.id.to_s }
+    assert_equal THRESHOLD + 1, top.children.length,
+      "Top should list its first page plus the out-of-page Sibling#{n}"
 
-    sibling, middle, leaf = path_nodes(tree, ns, n)
-    refute_nil sibling, "Sibling#{n} missing under Root"
-    assert_equal ["#{ns}Middle#{n}"], sibling.children.map { |c| c.id.to_s }, "Sibling#{n} not expanded"
-    assert_equal ["#{ns}Leaf#{n}"], middle.children.map { |c| c.id.to_s }, "Middle#{n} not expanded"
+    refute_nil sibling, "Sibling#{n} missing under Top"
+    assert_equal %W[#{ns}Middle#{n} #{ns}Middle2#{n}], sibling.children.map { |c| c.id.to_s }.sort
+    refute_nil middle, "Sibling#{n} not expanded"
+    assert_equal ["#{ns}Leaf#{n}"], middle.children.map { |c| c.id.to_s }, "#{middle.id} not expanded"
     # The walk must reach the requested class itself, not a stand-in loaded as
     # someone's child: tree() empties the requested class's children.
     assert leaf.loaded_attributes.include?(:children), "the walk stopped before Leaf#{n}"
     assert_equal [], leaf.children
 
-    tree.children.each do |c|
-      next if c.equal?(sibling)
+    (top.children + sibling.children).each do |c|
+      next if c.equal?(sibling) || c.equal?(middle)
 
       assert_equal [], c.children, "off-path #{c.id} should be collapsed"
       assert c.hasChildren, "off-path #{c.id} should report hasChildren"
     end
-    [tree, sibling, middle].each { |node| assert node.hasChildren, "#{node.id} hasChildren" }
+    [tree, top, sibling, middle].each { |node| assert node.hasChildren, "#{node.id} hasChildren" }
     refute leaf.hasChildren
   end
 
+  # Top, Sibling n, the parent of Leaf n that the tree expanded, and Leaf n.
   def path_nodes(tree, ns, n)
-    sibling = tree.children.find { |c| c.id.to_s == "#{ns}Sibling#{n}" }
-    middle = sibling&.children&.first
+    top = tree.children.find { |c| c.id.to_s == "#{ns}Top" }
+    sibling = top&.children&.find { |c| c.id.to_s == "#{ns}Sibling#{n}" }
+    middle = sibling&.children&.find { |c| c.loaded_attributes.include?(:children) && c.children.any? }
     leaf = middle&.children&.first
-    [sibling, middle, leaf]
+    [top, sibling, middle, leaf]
   end
 
-  # The numbers of the siblings on Root's first page, from the same query
+  # The numbers of the siblings on Top's first page, from the same query
   # partially_load_children runs.
   def first_page_siblings(sub, ns)
-    root = class_in(sub, ns, 'Root')
+    top = class_in(sub, ns, 'Top')
     ld = [:prefLabel, :definition, :synonym]
     ld += LinkedData::Models::Class.concept_is_in_attributes if sub.skos?
-    page = LinkedData::Models::Class.where(parents: root).include(ld).in(sub).page(1, THRESHOLD).all
-    assert_equal SIBLINGS, page.aggregate, 'Root should have every sibling as a child'
+    page = LinkedData::Models::Class.where(parents: top).include(ld).in(sub).page(1, THRESHOLD).all
+    assert_equal SIBLINGS, page.aggregate, 'Top should have every sibling as a child'
     page.map { |c| c.id.to_s.delete_prefix("#{ns}Sibling") }
   end
 
@@ -196,10 +207,12 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
 
   def owl_fixture
     classes = owl_class('Root', 'Root', nil)
+    classes << owl_class('Top', 'Top', 'Root')
     all_siblings.each do |n|
-      classes << owl_class("Sibling#{n}", "Sibling #{n}", 'Root')
+      classes << owl_class("Sibling#{n}", "Sibling #{n}", 'Top')
       classes << owl_class("Middle#{n}", "Middle #{n}", "Sibling#{n}")
-      classes << owl_class("Leaf#{n}", "Leaf #{n}", "Middle#{n}")
+      classes << owl_class("Middle2#{n}", "Middle2 #{n}", "Sibling#{n}")
+      classes << owl_class("Leaf#{n}", "Leaf #{n}", "Middle#{n}", "Middle2#{n}")
     end
     <<~XML
       <?xml version="1.0"?>
@@ -211,17 +224,19 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
     XML
   end
 
-  def owl_class(name, label, parent)
-    sub_class_of = parent ? %(<rdfs:subClassOf rdf:resource="#{OWL_NS}#{parent}"/>) : ''
+  def owl_class(name, label, *parents)
+    sub_class_of = parents.compact.map { |p| %(<rdfs:subClassOf rdf:resource="#{OWL_NS}#{p}"/>) }.join
     %(  <owl:Class rdf:about="#{OWL_NS}#{name}"><rdfs:label>#{label}</rdfs:label>#{sub_class_of}</owl:Class>\n)
   end
 
   def skos_fixture
     concepts = skos_concept('Root', 'Root', nil)
+    concepts << skos_concept('Top', 'Top', 'Root')
     all_siblings.each do |n|
-      concepts << skos_concept("Sibling#{n}", "Sibling #{n}", 'Root')
+      concepts << skos_concept("Sibling#{n}", "Sibling #{n}", 'Top')
       concepts << skos_concept("Middle#{n}", "Middle #{n}", "Sibling#{n}")
-      concepts << skos_concept("Leaf#{n}", "Leaf #{n}", "Middle#{n}")
+      concepts << skos_concept("Middle2#{n}", "Middle2 #{n}", "Sibling#{n}")
+      concepts << skos_concept("Leaf#{n}", "Leaf #{n}", "Middle#{n}", "Middle2#{n}")
     end
     <<~XML
       <?xml version="1.0"?>
@@ -235,9 +250,9 @@ class TestClassTreeThreshold < LinkedData::TestOntologyCommon
     XML
   end
 
-  def skos_concept(name, label, broader)
-    relation = if broader
-                 %(<skos:broader rdf:resource="#{SKOS_NS}#{broader}"/>)
+  def skos_concept(name, label, *broader)
+    relation = if broader.compact.any?
+                 broader.map { |b| %(<skos:broader rdf:resource="#{SKOS_NS}#{b}"/>) }.join
                else
                  %(<skos:topConceptOf rdf:resource="#{SKOS_SCHEME}"/>)
                end
