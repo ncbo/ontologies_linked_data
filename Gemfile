@@ -26,7 +26,7 @@ group :test do
   gem 'minitest-reporters'
   gem 'mocha', '~> 2.7'
   gem 'mock_redis', '~> 0.5'
-  gem 'ontoportal_testkit', github: 'alexskr/ontoportal_testkit', branch: 'main'
+  gem 'ontoportal_testkit', github: 'ncbo/ontoportal_testkit', branch: 'main'
   gem 'pry'
   gem 'rack-test', '~> 2.1'
   gem 'simplecov'

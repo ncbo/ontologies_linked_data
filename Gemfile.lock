@@ -1,12 +1,4 @@
 GIT
-  remote: https://github.com/alexskr/ontoportal_testkit.git
-  revision: 0200d592a6f1c455344983f512b391213b9e5e27
-  branch: main
-  specs:
-    ontoportal_testkit (0.1.0)
-      rake (>= 13.0)
-
-GIT
   remote: https://github.com/ncbo/goo.git
   revision: 5b49a42253f874f6f4aacbd8ee5d4ca25687bc8f
   branch: development
@@ -27,6 +19,14 @@ GIT
       sparql-client (= 3.2.2)
       stoplight (~> 5.0)
       uuid
+
+GIT
+  remote: https://github.com/ncbo/ontoportal_testkit.git
+  revision: 554353088a2f80d479338ddf7ee8f2c3f6b801f0
+  branch: main
+  specs:
+    ontoportal_testkit (0.3.0)
+      rake (>= 13.0)
 
 PATH
   remote: .
