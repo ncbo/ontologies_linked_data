@@ -467,18 +467,6 @@ module LinkedData
 
     def self.retrieve_latest_submission_ids(options = {})
       include_views = options[:include_views] || false
-      ids_query = <<-eos
-  PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
-  SELECT (CONCAT(xsd:string(?ontology), "/submissions/", xsd:string(MAX(?submissionId))) as ?id)
-  WHERE { 
-    ?id <http://data.bioontology.org/metadata/ontology> ?ontology .
-    ?id <http://data.bioontology.org/metadata/submissionId> ?submissionId .
-    ?id <http://data.bioontology.org/metadata/submissionStatus> ?submissionStatus .
-    ?submissionStatus <http://data.bioontology.org/metadata/code> "RDF" . 
-    include_views_filter 
-  }
-  GROUP BY ?ontology
-      eos
       include_views_filter = include_views ? '' : <<-eos
     OPTIONAL { 
       ?id <http://data.bioontology.org/metadata/ontology> ?ontJoin .  
@@ -488,7 +476,18 @@ module LinkedData
     } 
     FILTER(!BOUND(?viewOf))
       eos
-      ids_query.gsub!("include_views_filter", include_views_filter)
+      ids_query = <<-eos
+  PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+  SELECT (CONCAT(xsd:string(?ontology), "/submissions/", xsd:string(MAX(?submissionId))) as ?id)
+  WHERE { 
+    ?id <http://data.bioontology.org/metadata/ontology> ?ontology .
+    ?id <http://data.bioontology.org/metadata/submissionId> ?submissionId .
+    ?id <http://data.bioontology.org/metadata/submissionStatus> ?submissionStatus .
+    ?submissionStatus <http://data.bioontology.org/metadata/code> "RDF" . 
+    #{include_views_filter} 
+  }
+  GROUP BY ?ontology
+      eos
       epr = Goo.sparql_query_client(:main)
       solutions = epr.query(ids_query)
       latest_ids = {}
