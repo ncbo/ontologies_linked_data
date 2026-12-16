@@ -300,8 +300,12 @@ module LinkedData
       end
 
       def generate_missing_labels_post_page(artifacts = {}, logger, paging, page_classes, page)
-        rest_mappings = LinkedData::Mappings.migrate_rest_mappings(@submission.ontology.acronym)
-        artifacts[:mapping_triples].concat(rest_mappings)
+        # The REST mapping triples cover the whole ontology, so add them with the first page only.
+        unless artifacts[:rest_mappings_migrated]
+          rest_mappings = LinkedData::Mappings.migrate_rest_mappings(@submission.ontology.acronym)
+          artifacts[:mapping_triples].concat(rest_mappings)
+          artifacts[:rest_mappings_migrated] = true
+        end
 
         if artifacts[:label_triples].length > 0
           logger.info("Asserting #{artifacts[:label_triples].length} labels in " +
