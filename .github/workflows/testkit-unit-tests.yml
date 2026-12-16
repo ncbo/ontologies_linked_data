@@ -1,10 +1,8 @@
 name: Docker Unit Tests
 
 # THROWAWAY CI EXPERIMENT (experiment/vo_fast_fallback) -- do not merge.
-# Round 2: gzip vs no compression for Virtuoso, with Ruby 3.4's tcp_fast_fallback off
-# everywhere so the slow-connect issue is out of the picture.
-#  - suite: full VO suite, store Accept-Encoding default (gzip) vs identity, 4x each
-#  - bench: bench/run_gzip_bench.sh query benchmark by result size, 2 runners
+# Round 3: VO suite time with goo development vs goo fix/virtuoso_keep_alive (Virtuoso
+# requests ask for uncompressed responses). Ruby defaults: tcp_fast_fallback left on.
 
 on:
   push:
@@ -18,38 +16,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        encoding: [gzip, identity]
+        goo: [development, fix/virtuoso_keep_alive]
         rep: [1, 2, 3, 4]
-    name: suite (vo, ff=off, ${{ matrix.encoding }}, ${{ matrix.rep }})
+    name: suite (vo, goo ${{ matrix.goo }}, ${{ matrix.rep }})
     steps:
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: .ruby-version
-          bundler-cache: true
       - name: Runner diagnostics
         run: lscpu | grep -E 'Model name|^CPU\(s\)'
-      - name: Experiment flags
+      - name: Pin goo
         run: |
-          touch .fast_fallback_off
-          if [ "${{ matrix.encoding }}" = identity ]; then touch .vo_identity; fi
+          sed -i "s|gem 'goo', github: 'ncbo/goo', branch: 'development'|gem 'goo', github: 'ncbo/goo', branch: '${{ matrix.goo }}'|" Gemfile
+          bundle lock --update goo
+          grep -A2 'ncbo/goo.git' Gemfile.lock
+          bundle install --jobs 4
       - name: Run unit tests
         env:
           CI: "true"
           TESTOPTS: "--verbose"
         run: bundle exec rake "test:docker:vo:container"
-
-  bench:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        rep: [1, 2]
-    name: bench (${{ matrix.rep }})
-    steps:
-      - uses: actions/checkout@v4
-      - name: Runner diagnostics
-        run: lscpu | grep -E 'Model name|^CPU\(s\)'
-      - name: Query benchmark
-        run: ./bench/run_gzip_bench.sh
