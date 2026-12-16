@@ -39,8 +39,8 @@ module LinkedData
       attribute :hierarchyProperty, type: :uri, default: ->(s) { default_hierarchy_property(s) }
       attribute :obsoleteProperty, type: :uri, default: ->(s) { Goo.vocabulary(:owl)[:deprecated] }
       attribute :obsoleteParent, type: :uri
-      attribute :createdProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dc)[:created] }
-      attribute :modifiedProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dc)[:modified] }
+      attribute :createdProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dcterms)[:created] }
+      attribute :modifiedProperty, type: :uri, default: ->(s) { Goo.vocabulary(:dcterms)[:modified] }
 
       # Ontology metadata
       # General metadata
@@ -854,8 +854,8 @@ module LinkedData
         RDF::URI.new(self.uri)
       end
 
-      def roots_sorted(extra_include=nil)
-        classes = roots(extra_include)
+      def roots_sorted(extra_include = [], concept_schemes: [], concept_collections: [])
+        classes = roots(extra_include, concept_schemes: concept_schemes, concept_collections: concept_collections)
         LinkedData::Models::Class.sort_classes(classes)
       end
 

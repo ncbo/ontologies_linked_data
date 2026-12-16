@@ -81,6 +81,18 @@ SELECT ?children WHERE {
     assert_includes roots, 'http://www.ebi.ac.uk/efo/EFO_0000324'
   end
 
+  # The classes controller calls roots_sorted with these keywords for
+  # /classes/roots?sort=true and /classes/:cls/tree?sort=true.
+  def test_roots_sorted_of_a_scheme
+    sub = before_suite
+    concept_schemes = ['http://www.ebi.ac.uk/efo/skos/EFO_GWAS_view_2']
+    roots = sub.roots_sorted([], concept_schemes: concept_schemes, concept_collections: [])
+    assert_equal %w[http://www.ebi.ac.uk/efo/EFO_0000311 http://www.ebi.ac.uk/efo/EFO_0000324].sort,
+                 roots.map { |r| r.id.to_s }.sort
+    labels = roots.map { |r| (r.prefLabel.to_s.empty? ? r.id.to_s : r.prefLabel).downcase }
+    assert_equal labels.sort, labels
+  end
+
   def test_roots_of_multiple_scheme
     sub = before_suite
 

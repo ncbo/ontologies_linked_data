@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+
+
+<!DOCTYPE rdf:RDF [
+    <!ENTITY owl "http://www.w3.org/2002/07/owl#" >
+    <!ENTITY rdfs "http://www.w3.org/2000/01/rdf-schema#" >
+    <!ENTITY rdf "http://www.w3.org/1999/02/22-rdf-syntax-ns#" >
+    <!ENTITY mod "https://w3id.org/mod#" >
+    <!ENTITY pav "http://purl.org/pav/" >
+    <!ENTITY odp "http://bioportal.bioontology.org/ontologies/odp#" >
+]>
+
+
+<rdf:RDF xmlns="http://bioportal.bioontology.org/ontologies/odp#"
+     xml:base="http://bioportal.bioontology.org/ontologies/odp"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:mod="https://w3id.org/mod#"
+     xmlns:pav="http://purl.org/pav/"
+     xmlns:odp="http://bioportal.bioontology.org/ontologies/odp#">
+
+    <!-- The ontology declares which properties carry its classes' creation and
+         modification dates (MOD object description properties). The two values
+         are distinct so that extracting one into the other's attribute shows. -->
+    <owl:Ontology rdf:about="http://bioportal.bioontology.org/ontologies/odp">
+        <mod:createdProperty rdf:resource="&pav;createdOn"/>
+        <mod:modifiedProperty rdf:resource="&pav;lastUpdateOn"/>
+    </owl:Ontology>
+
+    <owl:AnnotationProperty rdf:about="&mod;createdProperty"/>
+    <owl:AnnotationProperty rdf:about="&mod;modifiedProperty"/>
+    <owl:AnnotationProperty rdf:about="&pav;createdOn"/>
+    <owl:AnnotationProperty rdf:about="&pav;lastUpdateOn"/>
+
+    <owl:Class rdf:about="&odp;class1">
+        <rdfs:label>class 1</rdfs:label>
+        <pav:createdOn rdf:datatype="http://www.w3.org/2001/XMLSchema#dateTime">2020-01-01T00:00:00Z</pav:createdOn>
+        <pav:lastUpdateOn rdf:datatype="http://www.w3.org/2001/XMLSchema#dateTime">2024-06-30T00:00:00Z</pav:lastUpdateOn>
+    </owl:Class>
+</rdf:RDF>

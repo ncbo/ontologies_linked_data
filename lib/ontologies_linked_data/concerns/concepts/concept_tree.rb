@@ -131,8 +131,13 @@ module LinkedData
               end
             end
 
-            if !path.empty? && next_tree_node.nil?
-              tree_node.children << path.shift
+            # partially_load_children loads at most `threshold` children, so the
+            # next path node may be missing from them. Add it and keep walking: its
+            # children and hasChildren were loaded with the rest of the path, so
+            # the levels below it, down to this class, are still built.
+            if next_tree_node.nil?
+              next_tree_node = path.first
+              tree_node.instance_variable_set("@children", tree_node.children + [next_tree_node])
             end
             tree_node = next_tree_node
             path.delete_at(0)
