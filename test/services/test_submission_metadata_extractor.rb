@@ -72,7 +72,7 @@ class TestSubmissionMetadataExtractor < Minitest::Test
     end
 
     define_method("test_invalid_parser_version_preserves_existing_with_heavy_extraction_#{heavy}") do
-      ["invalid\nversion", '<invalid>', 'v' * 1025].each do |version|
+      ['1.0 < 2.0', "1.0\n> 2.0", 'v' * 1025].each do |version|
         @extractor.stubs(:extract_version).returns(version)
         extract(heavy: heavy)
         assert_equal '4.1.195', @submission.version
@@ -88,7 +88,7 @@ class TestSubmissionMetadataExtractor < Minitest::Test
   end
 
   def test_invalid_parser_version_does_not_prevent_valid_heavy_extraction
-    @extractor.stubs(:extract_version).returns("invalid\nversion")
+    @extractor.stubs(:extract_version).returns('1.0 < 2.0')
     heavy_version('Mapped release')
     extract
     assert_equal 'Mapped release', @submission.version
@@ -101,7 +101,7 @@ class TestSubmissionMetadataExtractor < Minitest::Test
   end
 
   def test_invalid_heavy_version_preserves_new_parser_version
-    heavy_version("invalid\nversion")
+    heavy_version('1.0 < 2.0')
     extract
     assert_equal '4.2.11', @submission.version
     assert_match(/Error while extracting metadata for the attribute version/, @log.string)
@@ -114,8 +114,8 @@ class TestSubmissionMetadataExtractor < Minitest::Test
   end
 
   def test_invalid_versions_from_both_sources_preserve_existing_version
-    @extractor.stubs(:extract_version).returns("invalid\nparser version")
-    heavy_version("invalid\nheavy version")
+    @extractor.stubs(:extract_version).returns('1.0 < 2.0')
+    heavy_version('3.0 < 4.0')
     extract
     assert_equal '4.1.195', @submission.version
   end
@@ -128,7 +128,7 @@ class TestSubmissionMetadataExtractor < Minitest::Test
 
   def test_invalid_parser_version_leaves_missing_version_unset
     @submission.version = nil
-    @extractor.stubs(:extract_version).returns("invalid\nversion")
+    @extractor.stubs(:extract_version).returns('1.0 < 2.0')
     extract
     assert_nil @submission.version
     assert_match(/extracted submission version.*invalid/m, @log.string)
@@ -137,6 +137,74 @@ class TestSubmissionMetadataExtractor < Minitest::Test
   def test_false_user_params_allow_extraction
     extract(user_params: false)
     assert_equal '4.2.11', @submission.version
+  end
+
+  {
+    'line break' => ["Initial Version\nrelease date 28/02/2017", 'Initial Version release date 28/02/2017'],
+    'surrounding whitespace' => ["\n   2.2.0\n  ", '2.2.0'],
+    'tabs' => ["version 1.2, copyright The University of\r\n\t\t\tManchester", 'version 1.2, copyright The University of Manchester'],
+    'html' => ["<table border=\"1\">\n<tr><td><b>Version</b></td><td>0.97</td></tr></table>", 'Version 0.97'],
+    'self-closing tag' => ['1.0<br/>beta', '1.0 beta'],
+    'invisible characters' => ["\u{FEFF}1.0\u{200B}\u{00A0}beta", '1.0 beta']
+  }.each do |name, (raw, cleaned)|
+    define_method("test_cleans_parser_version_with_#{name.tr(' -', '_')}") do
+      @submission.version = nil
+      @extractor.stubs(:extract_version).returns(raw)
+      extract(heavy: false)
+      assert_equal cleaned, @submission.version
+    end
+
+    define_method("test_cleans_heavy_version_with_#{name.tr(' -', '_')}") do
+      @submission.version = nil
+      @extractor.stubs(:extract_version).returns(raw)
+      heavy_version(raw, property: 'owl:versionInfo')
+      extract
+      assert_equal cleaned, @submission.version
+    end
+  end
+
+  [true, false].each do |heavy|
+    define_method("test_text_that_needs_cleaning_does_not_replace_an_existing_version_with_heavy_extraction_#{heavy}") do
+      @submission.version = 'v2012-04-24'
+      raw = "Last modification\nApr 24, 2012 by Stefan Schulz"
+      @extractor.stubs(:extract_version).returns(raw)
+      heavy_version(raw, property: 'owl:versionInfo')
+      extract(heavy: heavy)
+      assert_equal 'v2012-04-24', @submission.version
+    end
+
+    define_method("test_a_trimmed_version_replaces_an_existing_one_with_heavy_extraction_#{heavy}") do
+      @extractor.stubs(:extract_version).returns("\n   2.2.0\n  ")
+      extract(heavy: heavy)
+      assert_equal '2.2.0', @submission.version
+    end
+  end
+
+  def test_a_url_in_angle_brackets_is_not_removed_as_a_tag
+    @extractor.stubs(:extract_version).returns('<http://example.org/1.0>')
+    extract
+    assert_equal '4.1.195', @submission.version
+    assert_includes @log.string, '<http://example.org/1.0>'
+  end
+
+  def test_a_version_blank_after_cleaning_falls_through_to_the_next_property
+    @extractor.stubs(:extract_each_metadata)
+              .with(anything, :version, 'owl:versionInfo', anything)
+              .returns({RDF::Literal.new('<br/>') => '<br/>'})
+    @extractor.stubs(:extract_each_metadata)
+              .with(anything, :version, 'pav:version', anything)
+              .returns({RDF::Literal.new('5.0') => '5.0'})
+    extract
+    assert_equal '5.0', @submission.version
+  end
+
+  def test_line_breaks_in_other_metadata_are_kept
+    text = "First line\nSecond line"
+    @extractor.stubs(:extract_each_metadata)
+              .with(anything, :description, 'omv:description', anything)
+              .returns({RDF::Literal.new(text) => text})
+    extract
+    assert_equal text, @submission.description
   end
 
   def test_other_metadata_is_still_extracted
