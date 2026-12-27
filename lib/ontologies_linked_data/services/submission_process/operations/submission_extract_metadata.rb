@@ -2,6 +2,9 @@ module LinkedData
   module Services
     class SubmissionMetadataExtractor < OntologySubmissionProcess
 
+      # Not every <...>: "<http://example.org/1.0>" is text, not a tag
+      HTML_TAG = %r{</?[a-z][a-z0-9]*(?:\s[^<>]*)?/?>}i
+
       def process(logger, options = nil)
         extract_metadata(logger, options[:user_params], heavy_extraction: options[:heavy_extraction].eql?(true))
       end
@@ -31,10 +34,12 @@ module LinkedData
           end
         end
 
+        @had_version = !empty_value?(@submission.version)
+
         # Refresh inherited versions from the parser, while preserving explicit overrides.
         # Heavy extraction runs afterwards so its mapped version retains precedence.
         unless user_provided_value?(user_params, :version)
-          version_info = extract_version
+          version_info = usable_version(extract_version)
 
           unless empty_value?(version_info)
             old_version = @submission.version
@@ -69,6 +74,25 @@ module LinkedData
                            :versionInfo])
         sol = query.each_solution.first || {}
         sol[:versionInfo]&.to_s
+      end
+
+      # The version to store for an extracted text, or nil. Text that needs more than trimming is
+      # usually a note rather than a version, so it only fills in a missing version; it doesn't
+      # replace the one the submission had before extraction.
+      def usable_version(text)
+        version = clean_version(text)
+        return if empty_value?(version)
+
+        version unless @had_version && version != text.to_s.strip
+      end
+
+      # owl:versionInfo is free text, but version must be a single line without markup
+      # (safe_text_1024). Replaces HTML tags, line breaks, tabs and other control characters
+      # with spaces, and drops invisible format characters such as zero-width spaces.
+      def clean_version(text)
+        return if text.nil?
+
+        text.to_s.gsub(HTML_TAG, ' ').gsub(/\p{Cf}/, '').gsub(/[[:space:][:cntrl:]]+/, ' ').strip
       end
 
       def extract_ontology_iri
@@ -109,7 +133,7 @@ module LinkedData
 
           unless attr_settings[:namespace].nil?
             property_to_extract = "#{attr_settings[:namespace].to_s}:#{attr.to_s}"
-            hash_results = extract_each_metadata(ontology_uri, attr, property_to_extract, logger)
+            hash_results = extracted_values(ontology_uri, attr, property_to_extract, logger)
             single_extracted = send_value(attr, hash_results, logger) unless hash_results.empty?
           end
 
@@ -119,7 +143,7 @@ module LinkedData
           attr_settings[:metadataMappings].each do |mapping|
             break if single_extracted
 
-            hash_mapping_results = extract_each_metadata(ontology_uri, attr, mapping.to_s, logger)
+            hash_mapping_results = extracted_values(ontology_uri, attr, mapping.to_s, logger)
             single_extracted = send_value(attr, hash_mapping_results, logger) unless hash_mapping_results.empty?
           end
 
@@ -130,6 +154,14 @@ module LinkedData
             send_value(attr, old_value, logger)
           end
         end
+      end
+
+      # Versions that can't be used are left out, so the next mapped property is tried
+      def extracted_values(ontology_uri, attr, property, logger)
+        values = extract_each_metadata(ontology_uri, attr, property, logger)
+        return values unless attr == :version
+
+        values.transform_values { |value| usable_version(value) }.compact
       end
 
       def object_to_hash(obj)
